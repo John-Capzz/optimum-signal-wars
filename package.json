@@ -1,0 +1,26 @@
+{
+  "name": "optimum-signal-wars",
+  "private": true,
+  "version": "2.0.0",
+  "description": "OPTIMUM: SIGNAL WARS - a casual real-time tower-conquest strategy game for the Optimum community.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host",
+    "build": "vite build",
+    "preview": "vite preview --host",
+    "assets": "python tools/prepare_assets.py",
+    "test": "node tests/sim.test.js",
+    "e2e": "node tests/e2e.mjs",
+    "shots": "node tests/shots.mjs",
+    "shots:v2": "node tests/shots-v2.mjs"
+  },
+  "dependencies": {
+    "@fontsource/fredoka": "^5.3.0",
+    "@fontsource/nunito": "^5.3.0",
+    "flag-icons": "^7.6.0"
+  },
+  "devDependencies": {
+    "playwright": "1.65",
+    "vite": "^6.4.6"
+  }
+}
