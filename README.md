@@ -2,6 +2,8 @@
 
 > **Capture the Network. Accelerate the Signal. Dominate the Battlefield.**
 
+**Play it live: https://optimum-signal-wars.vercel.app**
+
 A casual, real-time tower-conquest strategy game for the Optimum community.
 Pick your region, send Optimum mascot soldiers, one by one, across twenty
 illustrated battlefields against up to three rival regions, crew war tankers,
