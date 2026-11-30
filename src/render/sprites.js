@@ -174,6 +174,19 @@ function drawTowerShape(ctx, type, level, pal, neutral) {
       ctx.save(); ctx.beginPath(); ctx.arc(0, -24, 12.5, 0, Math.PI * 2); ctx.clip();
       ctx.drawImage(images.logo, -12.5, -36.5, 25, 25); ctx.restore();
     }
+  } else if (type === 'bastion') {
+    // squat round bastion: heavy stone drum, dark firing band, team-coloured parapet
+    cylinder(ctx, 0, -34, 0, 34, 13, STONE, STONE_D);
+    stoneCourses(ctx, 0, -34, 0, 34);
+    cylinder(ctx, 0, -26, -16, 34.5, 13, '#3b3f48', '#23262d');      // gun band
+    for (const sx of [-22, -8, 8, 22]) { ctx.fillStyle = '#15171c'; ctx.fillRect(sx - 3, -24, 6, 6); } // loopholes
+    ctx.fillStyle = STONE_D; ellipse(ctx, 0, -34, 36, 14); ctx.fill();
+    ctx.fillStyle = neutral ? '#b9bec7' : main; ellipse(ctx, 0, -36, 33, 12.5); ctx.fill();
+    ctx.fillStyle = neutral ? '#8f959e' : dark; ellipse(ctx, 0, -35, 26, 9.5); ctx.fill();
+    crenellations(ctx, 0, -36, 34, 13, STONE, 9);
+    // turret base (the barrel itself is drawn live by the renderer so it can aim)
+    ctx.fillStyle = '#2b2f38'; ellipse(ctx, 0, -40, 13, 7); ctx.fill();
+    ctx.fillStyle = '#4b5160'; ellipse(ctx, 0, -43, 11, 6); ctx.fill();
   } else if (type === 'gateway') {
     // plinth
     cylinder(ctx, 0, -10, 0, 34, 12, STONE, STONE_D);
@@ -198,7 +211,7 @@ function drawTowerShape(ctx, type, level, pal, neutral) {
 }
 
 /** Height above ground where the flag pole tip sits (local units, before grow). */
-export const FLAG_ANCHOR = { outpost: -82, relay: -90, fortress: -60, core: -84, gateway: -82 };
+export const FLAG_ANCHOR = { outpost: -82, relay: -90, fortress: -60, core: -84, gateway: -82, bastion: -52 };
 
 export function getTowerSprite(type, level, pal, neutral, scale) {
   const key = `${type}|${level}|${pal.main}|${neutral}`;

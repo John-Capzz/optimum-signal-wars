@@ -20,7 +20,8 @@ It runs fully in the browser: no accounts, no backend, no wallet, no paid APIs.
 
 | Area | What you get |
 |---|---|
-| **Core loop** | Towers grow troops. Press one of your towers and drag to another tower. 25/50/75/100 % sets how many soldiers the **order** holds, and they leave in **single file**: on each route the next soldier sets off only once the one ahead is more than halfway to the target. Orders to *different* targets from the same tower run as separate files at the same time. Drag across several of your towers to combine them. Each arriving soldier knocks out one defender. Send soldiers to your own tower to reinforce it. Tap a tower to **stop deploying**. |
+| **Core loop (v3: continuous links)** | Press one of your towers and drag to another tower to **link** them. Soldiers keep flowing along the link in single file (the next one leaves once the one ahead is past halfway) until you **swipe across the coloured track** to break it, or the source tower is lost. A tower can run up to 3 links; drag across several of your towers to link them all to one target. Every normal tower holds at most **100** soldiers. A soldier arriving at a full friendly tower is absorbed ("FULL"), and the link stays active. Each arriving enemy soldier knocks out one defender. |
+| **Bastions (defensive towers)** | Never produce or send soldiers. Link normal towers *into* them to keep them manned (they hold 60). They automatically shoot enemy soldiers inside their visible firing ring (175 range, 5 damage per second). **Neutral grey Bastions shoot every team** until captured, then fire only at their owner's enemies. They appear from Level 6. |
 | **Mid-route battles** | Every soldier is an individual unit with health, attack and attack speed. Opposing soldiers that meet on the road **stop and fight** (lunge, strike flash, health bar). Losers are removed, and survivors resume their original order. Up to two attackers can gang up on one soldier. Works for any number of teams. Friendly units never fight. |
 | **War tankers** | Rare armoured units with health, a cannon (range, damage, fire rate) and a turret that tracks targets. Crew a grey neutral tanker by sending soldiers onto it. Drag your tanker to a tower to drive there: it shells enemy soldiers and tankers in range and besieges enemy towers. Soldiers can swarm and destroy tankers. Introduced at Level 7. |
 | **Power-ups (from L3)** | Five pickups, claimed by the first soldier of any team to walk through: **mump2p Burst** (faster marching), **Rapid Propagation** (for 10 s the next soldier leaves when the one ahead is a quarter of the way), **Propagation Shield** (+1 shield charge), **Tanker Boost** (tankers +40 % speed, +50 % damage for 12 s), **Troop Reinforcement** (+1 charge: a tower you pick *trains* 12 extra soldiers over ~8 s; nothing is ever added instantly). |
@@ -30,16 +31,16 @@ It runs fully in the browser: no accounts, no backend, no wallet, no paid APIs.
 | **Challenge Mode** | Unlocks after Level 20: endless, seeded, generated battles (3–4 teams, tankers, power-ups) that get harder each tier. They keep paying Opti Coins and track your best tier. |
 | **AI** | Same commands and rules as the player: no free troops, instant captures or teleporting. It expands, defends and reinforces, uses shields and reinforcements, captures and drives tankers, routes squads through power-ups, attacks the player **and other AI teams** (no player bias, extra pressure on the leader) and sometimes waits for a better opening. Difficulty comes from think speed, margins, reserves and mistake rate. |
 | **Player identity** | Username + searchable selector of all 249 ISO regions with flags. Region colour is derived from the flag. Cosmetic only. Editable any time. |
-| **Opti Coins + shop** | Coins (silver coin with the official logo) for each win: full reward on first clear, 25 % on replays, +20 per new star. Paid **exactly once per match**. **10 upgrades × 5 levels**, including Tanker Armor, Cannon, Engine and Loader. |
+| **Opti Coins + shop** | Coins (silver coin with the official logo) for each win: full reward on first clear, 25 % on replays, +20 per new star. Paid **exactly once per match**. **10 upgrades × 5 levels** (Troop Strength = +10 % attack *and* +10 % soldier health per level), including Tanker Armor, Cannon, Engine and Loader. |
 | **TurboCard** | Unlocks only by winning **Level 20**. You swipe to tear open the supplied sachet, then the supplied card slides out and is revealed (glow, shine, tilt, confetti). Save, share, view again. **Not an NFT**: nothing is minted, and there's no wallet and no transaction. |
 | **Audio** | An original energetic 8-bar loop (drums, bass, chord stabs, arpeggio, lead hook) synthesised live. It loops seamlessly and only changes arrangement on a bar line, so it never restarts between screens. Separate music and effects **toggles and volume sliders** (Settings and the pause menu), all saved. Sounds for deploying, clashes, strikes, deaths, tanker engines and shots, power-ups, coins, upgrades, victory and the reveal. |
 | **Polish** | Screen transitions, screen transitions, squash-and-stretch towers, capture confetti, coins that fly into your balance, a guided tutorial on Level 1, keyboard shortcuts, reduced-motion support. |
 | **Responsive** | Mobile-first portrait. On landscape and desktop screens the map is turned a quarter turn (you start on the left), so desktop gets a real wide battlefield and not a stretched phone screen. Towers and soldiers are scaled up on small phones. |
 
-**Controls:** drag tower → tower = send · drag across several of your towers = combined send ·
-drag tower → grey/enemy tanker = send soldiers at it · drag **your tanker** → tower = drive there ·
-tap your tower = upgrade / shield / reinforce / stop deploying · tap your tanker = stats ·
-keys `1`–`4` = send ratio · `S` = arm shield · `R` = arm reinforcement · `P`/`Esc` = pause.
+**Controls:** drag tower → tower = **link** · swipe across a track = **break** it · drag across several of your towers = link them all ·
+drag tower → grey/enemy tanker = link soldiers to it · drag **your tanker** → tower = drive there ·
+tap your tower = upgrade / shield / reinforce / break its links · tap your tanker = stats ·
+`S` = arm shield · `R` = arm reinforcement · `P`/`Esc` = pause.
 
 ---
 
@@ -74,11 +75,12 @@ You don't need a server configuration. There is only one HTML route.
 ## Tests
 
 ```bash
-npm test                         # headless: 189 checks: deployment, clashes, fairness, 3/4 teams, tankers, power-ups, AI, economy, migration + bot playthroughs of all 20 levels
+npm test                         # headless: 228 checks (incl. v3 links, capacity, bastions, beginner benchmark): deployment, clashes, fairness, 3/4 teams, tankers, power-ups, AI, economy, migration + bot playthroughs of all 20 levels
 npm run build && npm run preview # then, in a second terminal:
-npm run e2e                      # Chrome via Playwright: 47 acceptance checks with real touch input
+npm run e2e                      # Chrome via Playwright: 56 acceptance checks with real touch input (link + swipe-cut)
 node tests/shots.mjs 390 844     # screenshot walkthrough of every screen → tests/screens/390x844/
 node tests/shots-v2.mjs 390 844  # live 4-team battles, tankers, settings → tests/screens/v2-390x844/
+node tests/shots-v3.mjs 390 844  # links on both sides, opposing tracks, bastions, swipe-cut trail
 ```
 
 The Playwright tests use your installed Google Chrome (`channel: 'chrome'`).

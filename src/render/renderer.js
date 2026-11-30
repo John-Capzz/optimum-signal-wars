@@ -3,7 +3,7 @@ import { getTowerSprite, getSoldierSprite, resetSpriteCache, disposeSprites, FLA
 import { renderBackground } from './background.js';
 import { flagReady, images } from '../core/assets.js';
 import { NEUTRAL } from '../data/palette.js';
-import { NEUTRAL_ID, PLAYER_ID, GATEWAY_FIELD_RADIUS, WARP_TIME, TANK_RADIUS, POWERUP_INFO } from '../game/constants.js';
+import { NEUTRAL_ID, PLAYER_ID, GATEWAY_FIELD_RADIUS, WARP_TIME, TANK_RADIUS, POWERUP_INFO, BASTION } from '../game/constants.js';
 import { clamp } from '../core/math.js';
 
 const TAU = Math.PI * 2;
@@ -128,6 +128,23 @@ export class Renderer {
       case 'engage':
         this.fx.push({ k: 'swords', x: e.x, y: e.y - 34, t: 0, dur: 0.7 });
         break;
+      case 'tower_shot': {
+        const pal = this.pal(e.owner);
+        this.fx.push({ k: 'tracer', ax: e.x, ay: e.y - 42 * this.vis, bx: e.tx, by: e.ty - 10, t: 0, dur: 0.14, col: e.owner === NEUTRAL_ID ? '#e5e7eb' : pal.light });
+        this.fx.push({ k: 'boom', x: e.tx, y: e.ty - 8, t: 0.06, dur: 0.3, small: true });
+        const t2 = g.towers[e.tower]; if (t2) t2.recoil = 0.15;
+        break;
+      }
+      case 'overflow': {
+        if (this.clashBudget > 0 && Math.random() < 0.5) this.floatText(t.x, t.y - 70 * this.vis, 'FULL', '#fff', '#6b7280', 0.6);
+        break;
+      }
+      case 'link_broken': {
+        if (e.reason !== 'cut') break;
+        const a = g.towers[e.from]; const b = e.kind === 'tower' ? g.towers[e.to] : g.tankers.find((k) => k.id === e.to);
+        if (a && b) this.fx.push({ k: 'fadeTrack', ax: a.x, ay: a.y, bx: b.x, by: b.y, col: this.pal(e.owner).main, t: 0, dur: 0.45 });
+        break;
+      }
       case 'shot': {
         const pal = this.pal(e.owner);
         const a = this.tankTurret(e.tank);
@@ -221,6 +238,9 @@ export class Renderer {
     if (this.bg) ctx.drawImage(this.bg, 0, 0, g.width, g.height);
 
     this.drawGatewayFields();
+    this.drawBastionRanges();
+    this.drawLinkTracks();
+    this.drawCut(ui);
     this.drawPickups();
     this.drawDrag(ui);
     this.drawSoldiers();
@@ -312,6 +332,81 @@ export class Renderer {
     }
   }
 
+  /** Firing radius of every manned bastion: grey for neutral (shoots everyone), team colour otherwise. */
+  drawBastionRanges() {
+    const { ctx, game: g } = this;
+    for (const t of g.towers) {
+      if (t.type !== 'bastion') continue;
+      const manned = t.owner === NEUTRAL_ID || t.troops >= 1;
+      const col = t.owner === NEUTRAL_ID ? '#ef4444' : this.pal(t.owner).main;
+      ctx.save();
+      ctx.fillStyle = hexA(col, manned ? 0.07 : 0.03);
+      ctx.beginPath(); ctx.arc(t.x, t.y, BASTION.range, 0, TAU); ctx.fill();
+      ctx.strokeStyle = hexA(col, manned ? 0.55 : 0.2); ctx.lineWidth = 3;
+      ctx.setLineDash([10, 10]); ctx.lineDashOffset = -this.time * 12;
+      ctx.beginPath(); ctx.arc(t.x, t.y, BASTION.range, 0, TAU); ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  /**
+   * Active links as coloured roads with moving chevrons in the direction of travel.
+   * Opposing links (A→B and B→A) each draw from their source to the midpoint, so the
+   * two team colours meet in the middle of the shared road.
+   */
+  drawLinkTracks() {
+    const { ctx, game: g } = this;
+    for (const d of g.activeLinks) {
+      if (Number.isFinite(d.remaining)) continue; // short finite runs (AI pickup grabs) have no track
+      const seg = g.linkSegment(d);
+      if (!seg) continue;
+      const pal = this.pal(d.owner);
+      const { ax, ay, bx, by } = seg;
+      const L = Math.hypot(bx - ax, by - ay) || 1;
+      const ux = (bx - ax) / L, uy = (by - ay) / L;
+      // start just outside the source tower
+      const s0 = Math.min(L * 0.4, 34);
+      const sx = ax + ux * s0, sy = ay + uy * s0;
+      ctx.save();
+      ctx.lineCap = seg.opposed ? 'butt' : 'round';
+      ctx.strokeStyle = 'rgba(255,255,255,0.75)'; ctx.lineWidth = 17;
+      ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(bx, by); ctx.stroke();
+      ctx.strokeStyle = hexA(pal.main, 0.9); ctx.lineWidth = 11;
+      ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(bx, by); ctx.stroke();
+      // moving chevrons = direction + "active"
+      const step = 46, off = (this.time * 60) % step;
+      ctx.strokeStyle = 'rgba(255,255,255,0.95)'; ctx.lineWidth = 3.2; ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+      for (let dd = off; dd < L - s0 - 6; dd += step) {
+        const cx = sx + ux * dd, cy = sy + uy * dd;
+        ctx.beginPath();
+        ctx.moveTo(cx - ux * 5 - uy * 5, cy - uy * 5 + ux * 5);
+        ctx.lineTo(cx + ux * 3, cy + uy * 3);
+        ctx.lineTo(cx - ux * 5 + uy * 5, cy - uy * 5 - ux * 5);
+        ctx.stroke();
+      }
+      if (seg.opposed) { // clash marker where the colours meet
+        ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(bx, by, 6, 0, TAU); ctx.fill();
+      }
+      ctx.restore();
+    }
+  }
+
+  /** The player's swipe-to-cut trail. */
+  drawCut(ui) {
+    const pts = ui?.cut?.points;
+    if (!pts || pts.length < 2) return;
+    const { ctx } = this;
+    ctx.save();
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.strokeStyle = 'rgba(255,255,255,0.85)'; ctx.lineWidth = 8;
+    ctx.beginPath(); ctx.moveTo(pts[0].x, pts[0].y);
+    for (const p of pts) ctx.lineTo(p.x, p.y);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(239,68,68,0.9)'; ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.restore();
+  }
+
   drawDrag(ui) {
     const drag = ui?.drag;
     if (!drag || (!drag.sources.length && drag.tank == null)) return;
@@ -356,14 +451,14 @@ export class Renderer {
       // send preview
       if (drag.preview > 0 || drag.tank != null) {
         const fs = Math.max(22, this.px(14));
-        const label = valid ? (drag.tank != null ? 'Drive' : `${drag.preview}`) : 'No route';
+        const label = valid ? (drag.tank != null ? 'Drive' : 'Link') : 'No route';
         ctx.font = `800 ${fs}px Fredoka, Nunito, sans-serif`;
         const w = ctx.measureText(label).width + fs * 1.6;
         const bx = tgt.x - w / 2, by = Math.max(4, tgt.y - tgt.radius * 2.4 * this.vis - fs);
         ctx.fillStyle = valid ? pal.dark : '#b42318';
         roundRectPath(ctx, bx, by, w, fs * 1.5, fs * 0.75); ctx.fill();
         ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        ctx.fillText(valid ? `➜ ${label}` : label, tgt.x, by + fs * 0.78);
+        ctx.fillText(valid ? `🔗 ${label}` : label, tgt.x, by + fs * 0.78);
       }
     }
   }
@@ -533,6 +628,16 @@ export class Renderer {
       ctx.drawImage(spr, -m.ax, -m.ay, m.W, m.H);
       ctx.restore();
 
+      if (t.type === 'bastion') { // live cannon that tracks its target
+        const rec = t.recoil > 0 ? (t.recoil -= 1 / 60, t.recoil * 30) : 0;
+        const a = t.aim ?? -Math.PI / 2;
+        ctx.save();
+        ctx.translate(t.x, t.y - 43 * vis);
+        ctx.rotate(a);
+        ctx.fillStyle = '#23262d'; ctx.fillRect(4 * vis - rec, -4 * vis, 24 * vis, 8 * vis);
+        ctx.fillStyle = '#4b5160'; ctx.fillRect(4 * vis - rec, -4 * vis, 24 * vis, 3 * vis);
+        ctx.restore();
+      }
       // flag on a pole
       const grow = 1 + (t.level - 1) * 0.08;
       const topY = t.y + FLAG_ANCHOR[t.type] * grow * vis;
@@ -582,7 +687,7 @@ export class Renderer {
         ctx.font = `700 ${fs}px Fredoka, Nunito, sans-serif`;
       }
       // soldiers still queued to leave this tower
-      const pending = g.pendingFrom(t.id);
+      const pending = g.pendingFrom(t.id); // finite queues only; continuous links show as tracks
       if (pending > 0) {
         const pl = `→${pending}`;
         ctx.font = `800 ${fs * 0.62}px Fredoka, Nunito, sans-serif`;
@@ -698,6 +803,10 @@ export class Renderer {
         ctx.fillText(f.text, 0, 1);
         ctx.restore();
         ctx.globalAlpha = 1;
+      } else if (f.k === 'fadeTrack') {
+        ctx.save(); ctx.globalAlpha = 1 - k; ctx.strokeStyle = f.col; ctx.lineWidth = 11 * (1 - k * 0.5); ctx.lineCap = 'round';
+        ctx.setLineDash([12, 10]);
+        ctx.beginPath(); ctx.moveTo(f.ax, f.ay); ctx.lineTo(f.bx, f.by); ctx.stroke(); ctx.restore();
       } else if (f.k === 'tracer') {
         ctx.strokeStyle = f.col; ctx.globalAlpha = 1 - k; ctx.lineWidth = 4; ctx.lineCap = 'round';
         const q = Math.min(1, k * 2);

@@ -11,7 +11,8 @@ import {
   SOLDIER_SPEED, DEPLOY_INTERVAL, SOLDIER_HP, SOLDIER_DMG, SOLDIER_CD, ENGAGE_RADIUS, MAX_ATTACKERS, LANE_JITTER,
   TANK_HP, TANK_DMG, TANK_TOWER_DMG, TANK_CD, TANK_RANGE, TANK_SPEED, TANK_RADIUS, TANK_STANDOFF,
   PICKUP_RADIUS, PICKUP_RESPAWN, BURST_SPEED, RAPID_MULT, RAPID_DURATION, TANKBOOST_DURATION, TANKBOOST_SPEED,
-  TANKBOOST_DMG, REINFORCE_AMOUNT, REINFORCE_RATE, ROUTE_GAP, RAPID_ROUTE_GAP, GATEWAY_FIELD_RADIUS, GATEWAY_FIELD_SPEED, GATEWAY_BURST_BONUS, WARP_TIME,
+  TANKBOOST_DMG, REINFORCE_AMOUNT, REINFORCE_RATE, ROUTE_GAP, RAPID_ROUTE_GAP,
+  TOWER_CAPACITY, BASTION, MAX_LINKS_PER_TOWER, GATEWAY_FIELD_RADIUS, GATEWAY_FIELD_SPEED, GATEWAY_BURST_BONUS, WARP_TIME,
 } from './constants.js';
 import { segmentHitsCircle, dist, rng } from '../core/math.js';
 import { BASE_MODS } from '../data/upgrades.js';
@@ -131,7 +132,9 @@ export class Game {
     if (t.owner === NEUTRAL_ID) return 0;
     return TOWER_TYPES[t.type].prod * LEVEL_MULT.prod[t.level - 1] * this.owners[t.owner].mods.production;
   }
-  capOf(t) { return Math.round(TOWER_TYPES[t.type].cap * LEVEL_MULT.cap[t.level - 1]); }
+  /** Stored-soldier capacity: 100 for every normal tower; bastions have their own. */
+  capOf(t) { return t.type === 'bastion' ? BASTION.cap : TOWER_CAPACITY; }
+  isBastion(t) { return t.type === 'bastion'; }
   defOf(t) { return t.owner === NEUTRAL_ID ? 1 : TOWER_TYPES[t.type].def * LEVEL_MULT.def[t.level - 1]; }
   upgradeCost(t) { return t.level >= MAX_TOWER_LEVEL ? null : UPGRADE_TROOP_COST[t.level - 1]; }
   towersOf(owner) { return this.towers.filter((t) => t.owner === owner); }
@@ -159,10 +162,73 @@ export class Game {
   /** Soldiers still waiting to leave a tower (already ordered). */
   pendingFrom(towerId) {
     let n = 0;
-    for (const d of this.dispatches) if (d.src === towerId) n += d.remaining;
+    for (const d of this.dispatches) if (d.src === towerId && Number.isFinite(d.remaining)) n += d.remaining;
     return n;
   }
   availableAt(t) { return Math.max(0, Math.floor(t.troops) - this.pendingFrom(t.id)); }
+
+  /** Active continuous links (and any finite orders) — the troop flows on the field. */
+  get activeLinks() { return this.dispatches; }
+  linksFrom(towerId, owner) { return this.dispatches.filter((d) => d.src === towerId && (owner == null || d.owner === owner)); }
+  hasLink(owner, src, tgt, kind = 'tower') { return this.dispatches.some((d) => d.owner === owner && d.src === src && d.tgt === tgt && d.kind === kind); }
+
+  /**
+   * Continuous link: `src` keeps sending soldiers one by one (halfway route rule) towards
+   * `tgt` for as long as the link stays active and the source has troops.
+   */
+  createLink(owner, sourceId, targetId, kind = 'tower') {
+    const src = this.towers[sourceId];
+    if (this.over || !src || src.owner !== owner) return false;
+    if (this.isBastion(src)) { this.events.push({ type: 'link_refused', owner, tower: src.id, reason: 'bastion' }); return false; }
+    if (this.hasLink(owner, sourceId, targetId, kind)) return true;
+    let warp = false;
+    if (kind === 'tank') {
+      const k = this.tankers.find((x) => x.id === targetId && x.alive);
+      if (!k || k.owner === owner || !this.canLinkPoints(src.x, src.y, k.x, k.y)) return false;
+    } else {
+      const tgt = this.towers[targetId];
+      if (!tgt || tgt === src || !this.canLink(src, tgt)) return false;
+      warp = src.type === 'gateway' && tgt.type === 'gateway' && tgt.owner === owner;
+    }
+    if (this.linksFrom(sourceId, owner).filter((d) => !Number.isFinite(d.remaining)).length >= MAX_LINKS_PER_TOWER) {
+      this.events.push({ type: 'link_refused', owner, tower: src.id, reason: 'max' });
+      return false;
+    }
+    this.dispatches.push({ id: this.nextId++, owner, src: src.id, tgt: targetId, kind, remaining: Infinity, total: Infinity, timer: 0, warp, last: null, born: this.time });
+    this.events.push({ type: 'link', owner, from: src.id, to: targetId, kind });
+    return true;
+  }
+
+  /** Break one link (by id). Soldiers already on the road keep going. */
+  breakLink(owner, linkId) {
+    const d = this.dispatches.find((x) => x.id === linkId && x.owner === owner);
+    if (!d) return false;
+    this.dispatches = this.dispatches.filter((x) => x !== d);
+    this.events.push({ type: 'link_broken', owner, from: d.src, to: d.tgt, kind: d.kind, reason: 'cut' });
+    return true;
+  }
+  breakLinkBetween(owner, src, tgt, kind = 'tower') {
+    const d = this.dispatches.find((x) => x.owner === owner && x.src === src && x.tgt === tgt && x.kind === kind);
+    return d ? this.breakLink(owner, d.id) : false;
+  }
+
+  /** Soldiers per second a link can deliver (halfway rule: one per half-route walk). */
+  linkRate(d) {
+    const a = this.towers[d.src], p = this.targetPoint(d.kind, d.tgt);
+    if (!a || !p) return 0;
+    const gap = this.owners[d.owner].rapid > 0 ? RAPID_ROUTE_GAP : ROUTE_GAP;
+    return Math.min(1 / DEPLOY_INTERVAL, this.speedOf(d.owner, a.x, a.y) / Math.max(1, gap * Math.hypot(p.x - a.x, p.y - a.y)));
+  }
+
+  /** Visible geometry of a link's track: full route, or half of it when the opposite link exists. */
+  linkSegment(d) {
+    const a = this.towers[d.src];
+    const tp = this.targetPoint(d.kind, d.tgt);
+    if (!a || !tp) return null;
+    const opposed = d.kind === 'tower' && this.dispatches.some((o) => o.kind === 'tower' && o.src === d.tgt && o.tgt === d.src && o.owner !== d.owner);
+    const k = opposed ? 0.5 : 1;
+    return { ax: a.x, ay: a.y, bx: a.x + (tp.x - a.x) * k, by: a.y + (tp.y - a.y) * k, opposed, tx: tp.x, ty: tp.y };
+  }
 
   // ---------- commands (player input and AI use the same API) ----------
   /** Order `ratio` of each source's available troops to a tower (or a tanker with kind 'tank'). */
@@ -182,7 +248,7 @@ export class Game {
   /** Create a deployment order: `count` soldiers will leave `sourceId` one by one. */
   sendCount(owner, sourceId, targetId, count, kind = 'tower') {
     const src = this.towers[sourceId];
-    if (this.over || !src || src.owner !== owner) return 0;
+    if (this.over || !src || src.owner !== owner || this.isBastion(src)) return 0;
     count = Math.min(Math.floor(count), this.availableAt(src));
     if (count < 1) return 0;
     let warp = false;
@@ -196,6 +262,7 @@ export class Game {
     }
     // one stream per route: a second order on the same route joins the existing queue
     const same = this.dispatches.find((d) => d.owner === owner && d.src === src.id && d.tgt === targetId && d.kind === kind);
+    if (same && !Number.isFinite(same.remaining)) return count; // already a continuous link
     if (same) { same.remaining += count; same.total += count; }
     else this.dispatches.push({ id: this.nextId++, owner, src: src.id, tgt: targetId, kind, remaining: count, total: count, timer: 0, warp, last: null });
     this.events.push({ type: 'order', owner, from: src.id, to: targetId, kind, count });
@@ -205,12 +272,17 @@ export class Game {
   /** Stop all of `owner`'s pending deployments from a tower. Returns soldiers not sent. */
   cancelOrders(owner, towerId) {
     let n = 0;
+    let links = 0;
     this.dispatches = this.dispatches.filter((d) => {
-      if (d.owner === owner && d.src === towerId) { n += d.remaining; return false; }
+      if (d.owner === owner && d.src === towerId) {
+        if (Number.isFinite(d.remaining)) n += d.remaining; else links++;
+        this.events.push({ type: 'link_broken', owner, from: d.src, to: d.tgt, kind: d.kind, reason: 'cut' });
+        return false;
+      }
       return true;
     });
     if (n) this.events.push({ type: 'order_cancel', owner, tower: towerId, count: n });
-    return n;
+    return n + links;
   }
 
   upgradeTower(owner, towerId) {
@@ -270,7 +342,11 @@ export class Game {
       const m = map.get(tid); m[owner] = (m[owner] || 0) + v;
     };
     for (const s of this.soldiers) if (s.alive && s.kind === 'tower') add(s.tgt, s.owner, 1);
-    for (const d of this.dispatches) if (d.kind === 'tower') add(d.tgt, d.owner, d.remaining);
+    for (const d of this.dispatches) {
+      if (d.kind !== 'tower') continue;
+      // a continuous link counts what it can realistically deliver in the next ~20 s
+      add(d.tgt, d.owner, Number.isFinite(d.remaining) ? d.remaining : Math.min(Math.floor(this.towers[d.src].troops), this.linkRate(d) * 20));
+    }
     for (const w of this.warps) add(w.tgt, w.owner, 1);
     for (const k of this.tankers) if (k.alive && k.owner && k.tgt != null && k.state !== 'idle') add(k.tgt, k.owner, 8);
     return map;
@@ -308,9 +384,10 @@ export class Game {
     for (const t of this.towers) {
       const cap = this.capOf(t);
       if (t.owner !== NEUTRAL_ID && t.troops < cap) t.troops = Math.min(cap, t.troops + this.prodOf(t) * dt);
-      if (t.surge > 0) { // Reinforcement: extra soldiers trained a few per second (may exceed cap)
-        const add = Math.min(t.surge, REINFORCE_RATE * dt);
-        t.troops += add; t.surge -= add;
+      if (t.surge > 0) { // Reinforcement: extra soldiers trained a few per second, never above capacity
+        const add = Math.min(t.surge, REINFORCE_RATE * dt, Math.max(0, cap - t.troops));
+        t.troops += add; t.surge -= REINFORCE_RATE * dt;
+        if (t.surge < 0) t.surge = 0;
       }
       if (t.shield) {
         t.shield.t -= dt;
@@ -365,14 +442,21 @@ export class Game {
   updateDispatches(dt) {
     for (const d of this.dispatches) {
       const src = this.towers[d.src];
-      if (src.owner !== d.owner) { // tower lost: order cancelled, nobody left
-        this.events.push({ type: 'order_cancel', owner: d.owner, tower: d.src, count: d.remaining });
-        d.remaining = 0;
+      if (src.owner !== d.owner) { // source tower lost: the link is gone
+        this.events.push({ type: 'link_broken', owner: d.owner, from: d.src, to: d.tgt, kind: d.kind, reason: 'lost' });
+        d.remaining = 0; d.dead = true;
         continue;
+      }
+      if (d.kind === 'tank') { // tanker destroyed or now ours: nothing left to crew/attack
+        const k = this.tankers.find((x) => x.id === d.tgt && x.alive);
+        if (!k || k.owner === d.owner) { d.remaining = 0; d.dead = true; this.events.push({ type: 'link_broken', owner: d.owner, from: d.src, to: d.tgt, kind: d.kind, reason: 'done' }); continue; }
       }
       d.timer -= dt;
       if (d.timer > 0 || d.remaining <= 0 || !this.routeClear(d)) continue;
-      if (src.troops < 1) { d.remaining = 0; continue; } // tower ran dry
+      if (src.troops < 1) {
+        if (Number.isFinite(d.remaining)) d.remaining = 0; // finite order: tower ran dry
+        continue;                                            // continuous link: wait for production
+      }
       src.troops -= 1;            // a troop leaves only when its soldier actually departs
       d.remaining -= 1;
       d.timer = DEPLOY_INTERVAL;
@@ -386,7 +470,7 @@ export class Game {
         this.events.push({ type: 'deploy', owner: d.owner, tower: d.src });
       }
     }
-    this.dispatches = this.dispatches.filter((d) => d.remaining > 0);
+    this.dispatches = this.dispatches.filter((d) => d.remaining > 0 && !d.dead);
   }
 
   /** May the next soldier on this route leave? Only once the previous one is far enough along. */
@@ -419,7 +503,7 @@ export class Game {
     const ux = dx / L, uy = dy / L;
     const mods = this.modsOf(owner);
     const s = {
-      id: this.nextId++, kind, owner, tgt, alive: true, hp: SOLDIER_HP, maxHp: SOLDIER_HP,
+      id: this.nextId++, kind, owner, tgt, alive: true, hp: SOLDIER_HP * (mods.soldierHp || 1), maxHp: SOLDIER_HP * (mods.soldierHp || 1),
       x: src.x + ux * src.radius * 0.6, y: src.y + uy * src.radius * 0.6,
       ex: p.x - ux * p.r, ey: p.y - uy * p.r,
       lane: (this.rand() - 0.5) * LANE_JITTER, foe: null, cd: 0, att: 0, swing: 0,
@@ -527,7 +611,13 @@ export class Game {
     const t = this.towers[a.tgt];
     if (!t) return;
     if (t.owner === a.owner) {
-      t.troops += 1;
+      if (t.troops + 1 > this.capOf(t) + 1e-9) {
+        // Overflow rule: the tower is full, the arriving soldier is absorbed and does not count.
+        t.troops = Math.min(t.troops, this.capOf(t));
+        this.events.push({ type: 'overflow', tower: t.id, owner: a.owner });
+        return;
+      }
+      t.troops = Math.min(this.capOf(t), t.troops + 1);
       this.events.push({ type: 'reinforce', tower: t.id, owner: a.owner });
       return;
     }
@@ -550,7 +640,7 @@ export class Game {
     if (t.troops < 0) {
       const from = t.owner;
       t.owner = owner;
-      t.troops = Math.max(1, -t.troops * this.defOf(t) / this.modsOf(owner).attack);
+      t.troops = Math.min(this.capOf(t), Math.max(1, -t.troops * this.defOf(t) / this.modsOf(owner).attack));
       t.shield = null;
       t.flash = 1;
       // orders from this tower by the old owner are void
@@ -665,6 +755,23 @@ export class Game {
       if (target) target.hp -= TANK_DMG * mult;
       else this.damageTower(k.owner, tower, TANK_TOWER_DMG * mult);
       this.events.push({ type: 'shot', owner: k.owner, x: k.x, y: k.y, tx: aim.x, ty: aim.y, tank: k.id });
+    }
+    // 5b) bastions: shoot the nearest enemy soldier in range (neutral bastions shoot everyone)
+    for (const t of this.towers) {
+      if (!this.isBastion(t)) continue;
+      t.cd = (t.cd ?? BASTION.cd) - dt;
+      if (t.owner !== NEUTRAL_ID && t.troops < 1) continue; // an empty bastion is unmanned
+      let target = null, bd = BASTION.range * BASTION.range;
+      for (const s of alive) {
+        if (s.owner === t.owner || s.hp <= 0) continue;
+        const d2 = (s.x - t.x) ** 2 + (s.y - t.y) ** 2;
+        if (d2 < bd) { bd = d2; target = s; }
+      }
+      if (target) t.aim = Math.atan2(target.y - t.y, target.x - t.x);
+      if (!target || t.cd > 0) continue;
+      t.cd = BASTION.cd;
+      target.hp -= BASTION.dmg * (t.owner === NEUTRAL_ID ? 1 : LEVEL_MULT.def[t.level - 1]);
+      this.events.push({ type: 'tower_shot', tower: t.id, owner: t.owner, x: t.x, y: t.y, tx: target.x, ty: target.y, victim: target.owner });
     }
     // 6) casualties
     for (const s of alive) {

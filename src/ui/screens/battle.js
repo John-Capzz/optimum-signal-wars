@@ -19,7 +19,6 @@ import { sfx, setMusic, applySettings } from '../../audio/audio.js';
 import { go } from '../router.js';
 import { volumeSlider } from '../volume.js';
 
-const RATIOS = [0.25, 0.5, 0.75, 1];
 
 export function battleScreen({ levelId, challenge }) {
   const level = challenge ? challengeLevel(challenge) : getLevel(levelId);
@@ -60,16 +59,13 @@ export function battleScreen({ levelId, challenge }) {
     h('div.hud-obj', {}, objName, objText, h('div.bar', {}, objBar), power),
     h('div.player-chip', { style: { boxShadow: 'none' } }, flagEl(playerRegion.code), h('span', prof.name)));
 
-  const ratioBtns = RATIOS.map((r, i) => h('button', {
-    'aria-label': `Send ${r * 100}% (key ${i + 1})`, title: `Send ${r * 100}% · key ${i + 1}`,
-    on: { click: () => setRatio(r) },
-  }, `${r * 100}%`));
-  const ratioBox = h('div.ratio', { role: 'group', 'aria-label': 'Send ratio' }, ratioBtns);
+  // links replace the old 25/50/75/100 % buttons: a short reminder of the two gestures
+  const linkHint = h('div.link-hint', {}, h('b', 'Drag'), ' tower → tower to link · ', h('b', 'Swipe'), ' a track to break it');
   const shieldCount = h('span.count', '0');
   const shieldBtn = h('button.ability', { 'aria-label': 'Propagation Shield (S)', title: 'Propagation Shield · key S', on: { click: () => armShield() } }, icon('shield'), shieldCount);
   const reinCount = h('span.count', '0');
   const reinBtn = h('button.ability.gold', { 'aria-label': `Troop Reinforcement +${REINFORCE_AMOUNT} (R)`, title: `Troop Reinforcement: +${REINFORCE_AMOUNT} soldiers, key R`, on: { click: () => armReinforce() } }, icon('reinforce'), reinCount);
-  const hudBottom = h('div.hud-bottom', {}, ratioBox, hasShieldUI ? shieldBtn : null, hasReinforceUI ? reinBtn : null);
+  const hudBottom = h('div.hud-bottom', {}, linkHint, hasShieldUI ? shieldBtn : null, hasReinforceUI ? reinBtn : null);
   // active power-up chips (player first, rivals in their colour)
   const effects = h('div.effects');
 
@@ -77,7 +73,6 @@ export function battleScreen({ levelId, challenge }) {
 
   // ----- renderer + input -----
   const renderer = new Renderer(canvas, game, display, level.biome);
-  let ratio = save.settings.sendRatio || 0.5;
   let shieldArmed = false;
   let reinArmed = false;
   let selected = null;
@@ -102,14 +97,25 @@ export function battleScreen({ levelId, challenge }) {
       if (id != null && game.towers[id].owner !== PLAYER_ID) toast(el, 'Drag from one of YOUR towers to this one');
     },
     onSend: (sources, target) => {
-      const sent = game.send(PLAYER_ID, sources, target, ratio);
-      if (sent > 0) { sfx('send'); tut.onSend(); }
-      else if (sources.some((s) => !game.canLink(game.towers[s], game.towers[target]))) { sfx('deny'); toast(el, 'Blocked by terrain — no route'); }
-      else { sfx('deny'); toast(el, 'Not enough soldiers to send'); }
+      let made = 0, why = '';
+      for (const sid of sources) {
+        const src = game.towers[sid];
+        if (game.isBastion(src)) { why = 'Soldiers can’t leave a Bastion — link other towers INTO it'; continue; }
+        if (!game.canLink(src, game.towers[target])) { why = 'Blocked by terrain — no route'; continue; }
+        if (game.hasLink(PLAYER_ID, sid, target)) { made++; continue; }
+        if (game.createLink(PLAYER_ID, sid, target)) made++;
+        else why = 'A tower can run at most 3 links — swipe one away first';
+      }
+      if (made) { sfx('send'); tut.onSend(); }
+      else { sfx('deny'); toast(el, why || 'Can’t link there'); }
     },
     onSendTank: (sources, tankId) => {
-      const sent = sources.reduce((n, sid) => n + game.send(PLAYER_ID, [sid], tankId, ratio, 'tank'), 0);
-      if (sent > 0) { sfx('send'); toast(el, 'Soldiers sent to the tanker'); } else { sfx('deny'); toast(el, 'No route or no soldiers'); }
+      let made = 0;
+      for (const sid of sources) if (!game.isBastion(game.towers[sid]) && game.createLink(PLAYER_ID, sid, tankId, 'tank')) made++;
+      if (made) { sfx('send'); toast(el, 'Linked to the tanker — the link ends once it is yours'); } else { sfx('deny'); toast(el, 'No route to that tanker'); }
+    },
+    onCut: (linkId) => {
+      if (game.breakLink(PLAYER_ID, linkId)) { sfx('tearTick'); sfx('tap', 0.05); tut.onCut(); }
     },
     onTankMove: (tankId, towerId) => {
       if (game.moveTanker(PLAYER_ID, tankId, towerId)) { sfx('tankMove'); }
@@ -121,14 +127,6 @@ export function battleScreen({ levelId, challenge }) {
     },
     onCancel: () => {},
   });
-  input.ratio = ratio;
-
-  function setRatio(r) {
-    ratio = r; input.ratio = r;
-    ratioBtns.forEach((b, i) => b.classList.toggle('on', RATIOS[i] === r));
-    store.setSetting('sendRatio', r);
-    sfx('tap');
-  }
 
   function updateShieldBtn() {
     const n = game.owners[PLAYER_ID].shields;
@@ -185,15 +183,17 @@ export function battleScreen({ levelId, challenge }) {
     if (game.owners[PLAYER_ID].reinforces > 0) {
       extra.push(button(`Reinforce +${REINFORCE_AMOUNT}`, { cls: 'small gold block', icon: 'reinforce', on: () => { castReinforce(id); closeTowerMenu(); } }));
     }
-    const pending = game.pendingFrom(id);
-    if (pending > 0) {
-      extra.push(button(`Stop deploying (${pending})`, { cls: 'small red block', icon: 'close', on: () => { game.cancelOrders(PLAYER_ID, id); sfx('tap'); closeTowerMenu(); } }));
+    const outLinks = game.linksFrom(id, PLAYER_ID).length;
+    if (outLinks > 0) {
+      extra.push(button(`Break ${outLinks} link${outLinks > 1 ? 's' : ''}`, { cls: 'small red block', icon: 'close', on: () => { game.cancelOrders(PLAYER_ID, id); sfx('tap'); closeTowerMenu(); } }));
     }
     const p = renderer.worldToScreen(t.x, t.y - 95);
     towerMenu = h('div.tower-menu.card', { style: { left: `${Math.max(120, Math.min(renderer.cssW - 120, p.x))}px`, top: `${Math.max(250, p.y)}px` } },
       h('h4', `${type.name} · Lv ${t.level}`),
-      h('div.stats', `Produces ${game.prodOf(t).toFixed(1)}/s · holds ${game.capOf(t)}`, h('br'), `Wall strength ×${game.defOf(t).toFixed(2)}`,
-        t.type === 'gateway' ? [h('br'), 'Link: send to another of your Gateways to warp.'] : null),
+      h('div.stats', game.isBastion(t) ? `Defensive tower · holds ${game.capOf(t)}` : `Produces ${game.prodOf(t).toFixed(1)}/s · holds ${game.capOf(t)}`,
+        h('br'), `Wall strength ×${game.defOf(t).toFixed(2)}`,
+        game.isBastion(t) ? [h('br'), 'Shoots enemy soldiers in its ring. Soldiers can’t leave it — link other towers in to keep it manned.'] : null,
+        t.type === 'gateway' ? [h('br'), 'Link to another of your Gateways to warp.'] : null),
       h('div', { style: { display: 'grid', gap: '10px' } }, upBtn, extra));
     el.append(towerMenu);
   }
@@ -202,9 +202,9 @@ export function battleScreen({ levelId, challenge }) {
   // ----- tutorial (level 1) -----
   const tut = makeTutorial();
   function makeTutorial() {
-    if (!level.tutorial) return { onSend() {}, onCapture() {}, update() {} };
+    if (!level.tutorial) return { onSend() {}, onCapture() {}, onCut() {}, update() {} };
     const layer = h('div.tut');
-    const bubble = h('div.bubble', 'Press your tower and drag to a grey tower to send soldiers.');
+    const bubble = h('div.bubble', 'Press your tower and drag to a grey tower to link them.');
     const hand = h('div.hand', {}, icon('hand'));
     layer.append(bubble, hand);
     el.append(layer);
@@ -212,8 +212,9 @@ export function battleScreen({ levelId, challenge }) {
     const src = game.towers.find((t) => t.owner === PLAYER_ID);
     const dst = game.towers.filter((t) => t.owner === NEUTRAL_ID).sort((a, b) => Math.hypot(a.x - src.x, a.y - src.y) - Math.hypot(b.x - src.x, b.y - src.y))[0];
     return {
-      onSend() { if (step === 0) { step = 1; hand.remove(); bubble.textContent = 'Your soldiers are marching! Arrive with more soldiers than the tower holds to capture it.'; } },
-      onCapture() { if (step <= 1) { step = 2; bubble.textContent = 'Captured! Now take every tower. Tip: drag across several of your towers to combine their armies.'; hideAt = game.time + 7; } },
+      onSend() { if (step === 0) { step = 1; hand.remove(); bubble.textContent = 'Linked! Soldiers keep flowing along the track, one after another, until you break it.'; } },
+      onCapture() { if (step <= 1) { step = 2; bubble.textContent = 'Captured! Link onwards to the next tower. Swipe across a track any time to break that link.'; hideAt = game.time + 9; } },
+      onCut() { if (step >= 1 && step < 3) { bubble.textContent = 'Link broken — soldiers already on the road keep going.'; hideAt = game.time + 4; step = 2; } },
       update(dt) {
         t0 += dt;
         const a = renderer.worldToScreen(src.x, src.y - 30), b = renderer.worldToScreen(dst.x, dst.y - 30);
@@ -244,6 +245,8 @@ export function battleScreen({ levelId, challenge }) {
           break;
         case 'hit': sfx('hit', 0.06); break;
         case 'deploy': if (e.owner === PLAYER_ID) sfx('deploy', 0.07); break;
+        case 'tower_shot': sfx('hit', 0.12); break;
+        case 'link_broken': if (e.owner === PLAYER_ID && e.reason === 'lost') toast(el, 'A link ended: its tower was captured'); break;
         case 'engage': sfx('clash', 0.12); break;
         case 'strike': sfx('strike', 0.09); break;
         case 'death': sfx('death', 0.08); break;
@@ -328,7 +331,7 @@ export function battleScreen({ levelId, challenge }) {
       updateHud(dt);
       tut.update(dt);
     }
-    renderer.draw(paused ? 0 : dt, { drag: input.drag, selected, shieldArmed });
+    renderer.draw(paused ? 0 : dt, { drag: input.drag, cut: input.cut, selected, shieldArmed });
   }
 
   function layout() {
@@ -453,7 +456,7 @@ export function battleScreen({ levelId, challenge }) {
       'Drag across several of your towers to strike with a combined army.',
       'Upgrade towers when they are safe: faster production pays off.',
       'Strike enemy towers right after they send their soldiers away.',
-      'Use the 25% ratio to keep defenders home while you expand.',
+      'Links drain a tower to zero — swipe a track away to keep defenders home.',
       'Spend Opti Coins in the Upgrade Shop to strengthen your army.',
     ];
     if (level.player.shields) tips.push('A Propagation Shield can stop a big attack cold — time it as the enemy arrives.');
@@ -476,8 +479,7 @@ export function battleScreen({ levelId, challenge }) {
   // ----- keyboard & lifecycle -----
   const onKey = (e) => {
     if (e.target instanceof HTMLInputElement) return;
-    if (['1', '2', '3', '4'].includes(e.key) && !paused && !ended) setRatio(RATIOS[+e.key - 1]);
-    else if ((e.key === 'p' || e.key === 'P' || e.key === 'Escape') && !ended) { paused ? resume() : pause(); }
+    if ((e.key === 'p' || e.key === 'P' || e.key === 'Escape') && !ended) { paused ? resume() : pause(); }
     else if ((e.key === 's' || e.key === 'S') && !paused && !ended && hasShieldUI) armShield();
     else if ((e.key === 'r' || e.key === 'R') && !paused && !ended && hasReinforceUI) armReinforce();
   };
@@ -487,7 +489,6 @@ export function battleScreen({ levelId, challenge }) {
   return {
     el,
     mounted() {
-      setRatio(ratio);
       updateShieldBtn();
       layout();
       window.addEventListener('resize', onResize);

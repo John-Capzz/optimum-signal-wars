@@ -22,8 +22,9 @@ export const LEVELS = [
     objective: { type: 'capture_all' },
     brief: 'Every network starts with a single node. Send your soldiers to bring the grey towers online.',
     teach: [
-      { icon: 'drag', title: 'Drag to send', text: 'Press your tower and drag to another tower. Your soldiers leave in single file: the next one sets off once the one ahead is halfway there.' },
+      { icon: 'drag', title: 'Link towers', text: 'Press your tower and drag to another tower. A link forms and soldiers keep flowing along it, one after another, until you break it.' },
       { icon: 'tower', title: 'Outnumber to capture', text: 'Each soldier that arrives knocks out one defender. Beat the garrison and the tower is yours.' },
+      { icon: 'close', title: 'Swipe to break', text: 'Swipe across a coloured track to cut that link. Soldiers already on the way keep going.' },
     ],
     tutorial: true,
     player: { shields: 0 }, enemies: [],
@@ -34,7 +35,8 @@ export const LEVELS = [
     objective: { type: 'capture_all' },
     brief: 'A whole valley of idle towers. Expand fast — the more towers you own, the faster your army grows.',
     teach: [
-      { icon: 'ratio', title: 'How many soldiers', text: '25 / 50 / 75 / 100 % (keys 1–4) picks how many soldiers the order contains. They still leave in single file. Sending to two different towers runs two files at once.' },
+      { icon: 'ratio', title: 'Several links', text: 'A tower can run up to 3 links at once, one file per target. Link several towers into one to pour soldiers in.' },
+      { icon: 'tower', title: 'Capacity 100', text: 'A tower holds at most 100 soldiers. Extra soldiers arriving at a full tower are lost, so break links you no longer need.' },
       { icon: 'multi', title: 'Combine towers', text: 'Drag across several of your towers before releasing to send from all of them.' },
       { icon: 'lake', title: 'Terrain blocks routes', text: 'Lakes and rocks block a straight march. A red line means “no route”.' },
     ],
@@ -88,13 +90,14 @@ export const LEVELS = [
     objective: { type: 'eliminate' },
     brief: 'Every road crosses in the middle. Armies that meet on the way will fight it out — choose your moment.',
     teach: [
-      { icon: 'clash', title: 'Mid-route battles', text: 'Opposing soldiers that meet on the road stop and fight. Survivors carry on with their orders.' },
+      { icon: 'clash', title: 'Mid-route battles', text: 'When your link and a rival link share a road, the two colours meet in the middle and the soldiers fight. Survivors carry on.' },
+      { icon: 'sword', title: 'Troop Strength', text: 'Upgraded soldiers hit harder and take more hits: they beat weaker soldiers and keep marching. Buy it in the shop.' },
       { icon: 'burst', title: 'Rapid Propagation', text: 'For 10 seconds, the next soldier leaves when the one ahead is only a quarter of the way there.' },
     ],
-    player: { shields: 1 }, enemies: [{ ai: 'easy', shields: 1 }],
+    player: { shields: 1 }, enemies: [{ ai: 'passive', shields: 0 }],
     towers: [
       T(0.28, 0.87, 'P', 20), T(0.72, 0.87, 'P', 12, 'relay'),
-      T(0.28, 0.13, 'E1', 20), T(0.72, 0.13, 'E1', 12, 'relay'),
+      T(0.28, 0.13, 'E1', 20), T(0.72, 0.13, 'N', 12, 'relay'),
       T(0.12, 0.5, 'N', 10), T(0.5, 0.5, 'N', 18), T(0.88, 0.5, 'N', 10),
       T(0.5, 0.71, 'N', 7), T(0.5, 0.29, 'N', 7),
     ],
@@ -105,14 +108,16 @@ export const LEVELS = [
     objective: { type: 'eliminate' },
     brief: 'Power-ups decide this one. Win the race to the shards and meet their armies with speed on your side.',
     teach: [
+      { icon: 'fortress', title: 'Bastions', text: 'The grey Bastion in the middle shoots soldiers of every team that come near. Capture it and it fires only at your enemies.' },
+      { icon: 'reinforce', title: 'Bastions never send', text: 'Soldiers cannot leave a Bastion, but you can link other towers into it to keep it manned.' },
       { icon: 'energy', title: 'mump2p Burst', text: 'Blue pickup: all your soldiers march much faster for a few seconds.' },
       { icon: 'reinforce', title: 'Fight on your terms', text: 'Two soldiers can gang up on one enemy. Send a steady stream rather than a trickle.' },
     ],
-    player: { shields: 1 }, enemies: [{ ai: 'easy', shields: 1 }],
+    player: { shields: 1 }, enemies: [{ ai: 'passive', shields: 0 }],
     towers: [
       T(0.5, 0.87, 'P', 22), T(0.2, 0.8, 'P', 8, 'relay'),
       T(0.5, 0.13, 'E1', 22), T(0.8, 0.2, 'E1', 8, 'relay'),
-      T(0.2, 0.56, 'N', 10), T(0.8, 0.44, 'N', 10), T(0.5, 0.5, 'N', 20, 'outpost', { lv: 2 }),
+      T(0.2, 0.56, 'N', 10), T(0.8, 0.44, 'N', 10), T(0.5, 0.5, 'N', 8, 'bastion'),
       T(0.86, 0.74, 'N', 8), T(0.14, 0.26, 'N', 8),
     ],
     obstacles: [{ x: 0.5, y: 0.66, r: 0.05, kind: 'rocks' }, { x: 0.5, y: 0.34, r: 0.05, kind: 'rocks' }],
@@ -128,7 +133,7 @@ export const LEVELS = [
       { icon: 'tank', title: 'Capture tankers', text: 'Grey tankers are abandoned. Drag soldiers onto one — when the crew number is beaten it joins you.' },
       { icon: 'clash', title: 'Tankers can fall', text: 'Soldiers swarm a tanker and chip away at its armour. Protect yours.' },
     ],
-    player: { shields: 1 }, enemies: [{ ai: 'easy', shields: 1 }],
+    player: { shields: 1 }, enemies: [{ ai: 'passive', shields: 0 }],
     towers: [
       T(0.5, 0.88, 'P', 24), T(0.25, 0.8, 'P', 10),
       T(0.5, 0.12, 'E1', 24), T(0.75, 0.2, 'E1', 10),
@@ -143,14 +148,15 @@ export const LEVELS = [
     objective: { type: 'core' },
     brief: 'The rival has dug in behind Fortresses and parked a tanker at the gate. Break through and take their Core.',
     teach: [
+      { icon: 'fortress', title: 'Enemy Bastion', text: 'The rival guards its approach with a Bastion. Go around its firing ring, or swamp it from two towers at once.' },
       { icon: 'fortress', title: 'Fortresses', text: 'Thick walls: each defender is worth 1.6 attackers. Tanker shells and big streams crack them.' },
       { icon: 'core', title: 'Capture the Core', text: 'Take the enemy Core tower to win, even if other towers remain.' },
     ],
-    player: { shields: 2 }, enemies: [{ ai: 'easy', shields: 1 }],
+    player: { shields: 2 }, enemies: [{ ai: 'easy', shields: 0 }],
     towers: [
       T(0.5, 0.88, 'P', 24), T(0.24, 0.8, 'P', 10), T(0.76, 0.8, 'P', 10),
       T(0.5, 0.09, 'E1', 24, 'core', { core: true }), T(0.24, 0.21, 'E1', 20, 'fortress'), T(0.76, 0.21, 'E1', 20, 'fortress'),
-      T(0.5, 0.3, 'E1', 12), T(0.14, 0.54, 'N', 12), T(0.86, 0.54, 'N', 12), T(0.5, 0.62, 'N', 10, 'relay'),
+      T(0.5, 0.3, 'E1', 10, 'bastion'), T(0.14, 0.54, 'N', 12), T(0.86, 0.54, 'N', 12), T(0.5, 0.62, 'N', 10, 'relay'),
       T(0.32, 0.4, 'N', 14, 'fortress'), T(0.68, 0.4, 'N', 14, 'fortress'),
     ],
     obstacles: [{ x: 0.5, y: 0.46, r: 0.06, kind: 'rocks' }],
@@ -166,7 +172,7 @@ export const LEVELS = [
       { icon: 'gateway', title: 'Gateway Link', text: 'Send from one of your Gateways to another: each soldier warps across through the portal.' },
       { icon: 'field', title: 'Signal Field', text: 'Your soldiers march 35% faster near your Gateways, and Bursts last longer.' },
     ],
-    player: { shields: 2 }, enemies: [{ ai: 'hard', shields: 1 }],
+    player: { shields: 2 }, enemies: [{ ai: 'easy', shields: 1 }],
     towers: [
       T(0.5, 0.87, 'P', 24), T(0.28, 0.9, 'P', 10, 'relay'),
       T(0.5, 0.13, 'E1', 28), T(0.72, 0.1, 'E1', 12, 'relay'),
@@ -183,11 +189,11 @@ export const LEVELS = [
     teach: [
       { icon: 'enemy', title: 'Aggressive rival', text: 'This AI thinks fast and strikes the moment you leave a tower thin. Keep reserves.' },
     ],
-    player: { shields: 2, reinforces: 1 }, enemies: [{ ai: 'brutal', shields: 1, reinforces: 1 }],
+    player: { shields: 2, reinforces: 1 }, enemies: [{ ai: 'medium', shields: 1 }],
     towers: [
       T(0.5, 0.88, 'P', 26), T(0.2, 0.78, 'P', 12), T(0.8, 0.78, 'P', 12),
       T(0.5, 0.12, 'E1', 26), T(0.2, 0.22, 'E1', 12), T(0.8, 0.22, 'E1', 12),
-      T(0.5, 0.5, 'N', 20, 'outpost', { lv: 2 }), T(0.25, 0.5, 'N', 12), T(0.75, 0.5, 'N', 12),
+      T(0.5, 0.5, 'N', 20, 'outpost', { lv: 2 }), T(0.25, 0.5, 'N', 8, 'bastion'), T(0.75, 0.5, 'N', 8, 'bastion'),
       T(0.5, 0.33, 'N', 10), T(0.5, 0.67, 'N', 10),
     ],
     obstacles: [{ x: 0.37, y: 0.41, r: 0.04, kind: 'forest' }, { x: 0.63, y: 0.59, r: 0.04, kind: 'forest' }],
@@ -205,7 +211,7 @@ export const LEVELS = [
     player: { shields: 2 }, enemies: [{ ai: 'hard', shields: 1 }, { ai: 'medium', shields: 1 }],
     towers: [
       T(0.5, 0.88, 'P', 26), T(0.15, 0.12, 'E1', 24), T(0.85, 0.12, 'E2', 24),
-      T(0.5, 0.64, 'N', 14, 'relay'), T(0.2, 0.56, 'N', 10), T(0.8, 0.56, 'N', 10),
+      T(0.5, 0.64, 'N', 14, 'relay'), T(0.2, 0.56, 'N', 9, 'bastion'), T(0.8, 0.56, 'N', 9, 'bastion'),
       T(0.5, 0.36, 'N', 20, 'gateway'), T(0.5, 0.1, 'N', 16, 'fortress'),
       T(0.12, 0.34, 'N', 8), T(0.88, 0.34, 'N', 8), T(0.28, 0.78, 'N', 8), T(0.72, 0.78, 'N', 8),
     ],
@@ -223,7 +229,7 @@ export const LEVELS = [
     towers: [
       T(0.5, 0.9, 'P', 24), T(0.34, 0.82, 'P', 8), T(0.1, 0.45, 'E1', 24), T(0.18, 0.31, 'E1', 8),
       T(0.9, 0.45, 'E2', 24), T(0.82, 0.31, 'E2', 8),
-      T(0.5, 0.7, 'N', 10), T(0.3, 0.6, 'N', 10), T(0.7, 0.6, 'N', 10), T(0.5, 0.48, 'N', 18, 'relay'),
+      T(0.5, 0.7, 'N', 10), T(0.3, 0.6, 'N', 10), T(0.7, 0.6, 'N', 10), T(0.5, 0.48, 'N', 12, 'bastion'),
       T(0.3, 0.22, 'N', 12), T(0.7, 0.22, 'N', 12), T(0.5, 0.12, 'N', 22, 'fortress'), T(0.66, 0.82, 'N', 8),
     ],
     obstacles: [{ x: 0.32, y: 0.42, r: 0.045, kind: 'rocks' }, { x: 0.68, y: 0.42, r: 0.045, kind: 'rocks' }],
@@ -241,7 +247,7 @@ export const LEVELS = [
     towers: [
       T(0.5, 0.88, 'P', 26), T(0.3, 0.84, 'P', 10), T(0.13, 0.15, 'E1', 26), T(0.3, 0.1, 'E1', 10),
       T(0.87, 0.15, 'E2', 26), T(0.7, 0.1, 'E2', 10),
-      T(0.5, 0.5, 'N', 22, 'fortress'), T(0.2, 0.45, 'N', 12), T(0.8, 0.45, 'N', 12),
+      T(0.5, 0.5, 'N', 14, 'bastion'), T(0.2, 0.45, 'N', 12), T(0.8, 0.45, 'N', 12),
       T(0.5, 0.25, 'N', 14, 'relay'), T(0.7, 0.7, 'N', 10), T(0.3, 0.66, 'N', 10),
     ],
     tankers: [K(0.62, 0.84, 'P'), K(0.2, 0.25, 'E1'), K(0.8, 0.25, 'E2'), K(0.35, 0.42, 'N', 12), K(0.65, 0.42, 'N', 12)],
@@ -261,7 +267,7 @@ export const LEVELS = [
       T(0.88, 0.14, 'E2', 26), T(0.7, 0.08, 'E2', 10, 'relay'),
       T(0.5, 0.45, 'N', 45, 'core', { core: true }),
       T(0.15, 0.62, 'N', 14, 'gateway'), T(0.85, 0.62, 'N', 14, 'gateway'), T(0.5, 0.15, 'N', 16, 'gateway'),
-      T(0.3, 0.38, 'N', 10), T(0.7, 0.38, 'N', 10), T(0.5, 0.68, 'N', 12),
+      T(0.3, 0.38, 'N', 10, 'bastion'), T(0.7, 0.38, 'N', 10, 'bastion'), T(0.5, 0.68, 'N', 12),
     ],
     tankers: [K(0.35, 0.58, 'N', 12), K(0.65, 0.58, 'N', 12)],
     obstacles: [{ x: 0.28, y: 0.52, r: 0.04, kind: 'lake' }, { x: 0.72, y: 0.52, r: 0.04, kind: 'lake' }],
@@ -278,7 +284,7 @@ export const LEVELS = [
     player: { shields: 2, reinforces: 1 }, enemies: [{ ai: 'medium', shields: 1 }, { ai: 'medium', shields: 1 }, { ai: 'medium', shields: 1 }],
     towers: [
       T(0.14, 0.88, 'P', 26), T(0.14, 0.12, 'E1', 26), T(0.86, 0.12, 'E2', 26), T(0.86, 0.88, 'E3', 26),
-      T(0.5, 0.5, 'N', 24, 'fortress'), T(0.5, 0.25, 'N', 12), T(0.5, 0.75, 'N', 12), T(0.2, 0.5, 'N', 12), T(0.8, 0.5, 'N', 12),
+      T(0.5, 0.5, 'N', 16, 'bastion'), T(0.5, 0.25, 'N', 12), T(0.5, 0.75, 'N', 12), T(0.2, 0.5, 'N', 12), T(0.8, 0.5, 'N', 12),
       T(0.34, 0.66, 'N', 8), T(0.66, 0.66, 'N', 8), T(0.34, 0.34, 'N', 8), T(0.66, 0.34, 'N', 8),
     ],
     obstacles: [{ x: 0.5, y: 0.62, r: 0.035, kind: 'forest' }, { x: 0.5, y: 0.38, r: 0.035, kind: 'forest' }],
@@ -293,7 +299,7 @@ export const LEVELS = [
     towers: [
       T(0.5, 0.9, 'P', 26), T(0.5, 0.1, 'E1', 26), T(0.08, 0.5, 'E2', 26), T(0.92, 0.5, 'E3', 26),
       T(0.5, 0.5, 'N', 26, 'core'), T(0.28, 0.28, 'N', 12), T(0.72, 0.28, 'N', 12), T(0.28, 0.72, 'N', 12), T(0.72, 0.72, 'N', 12),
-      T(0.5, 0.7, 'N', 10), T(0.5, 0.3, 'N', 10), T(0.3, 0.5, 'N', 10), T(0.7, 0.5, 'N', 10),
+      T(0.5, 0.7, 'N', 10, 'bastion'), T(0.5, 0.3, 'N', 10, 'bastion'), T(0.3, 0.5, 'N', 10), T(0.7, 0.5, 'N', 10),
     ],
     tankers: [K(0.62, 0.86, 'P'), K(0.38, 0.14, 'E1'), K(0.12, 0.36, 'E2'), K(0.88, 0.64, 'E3'), K(0.4, 0.4, 'N', 12), K(0.6, 0.6, 'N', 12)],
     obstacles: [{ x: 0.4, y: 0.6, r: 0.03, kind: 'forest' }, { x: 0.6, y: 0.4, r: 0.03, kind: 'forest' }],
@@ -309,7 +315,7 @@ export const LEVELS = [
     towers: [
       T(0.5, 0.9, 'P', 16), T(0.14, 0.14, 'E1', 24), T(0.86, 0.14, 'E2', 24), T(0.12, 0.86, 'E3', 22), T(0.5, 0.07, 'N', 14),
       T(0.3, 0.76, 'N', 6), T(0.7, 0.76, 'N', 6), T(0.12, 0.54, 'N', 12), T(0.88, 0.54, 'N', 12),
-      T(0.5, 0.6, 'N', 16, 'relay'), T(0.5, 0.4, 'N', 18, 'fortress'), T(0.28, 0.34, 'N', 11), T(0.72, 0.34, 'N', 11),
+      T(0.5, 0.6, 'N', 16, 'relay'), T(0.5, 0.4, 'N', 14, 'bastion'), T(0.28, 0.34, 'N', 11), T(0.72, 0.34, 'N', 11),
       T(0.5, 0.22, 'N', 20, 'gateway'), T(0.85, 0.84, 'N', 8),
     ],
     obstacles: [{ x: 0.3, y: 0.52, r: 0.05, kind: 'rocks' }, { x: 0.7, y: 0.52, r: 0.05, kind: 'rocks' }],
@@ -326,7 +332,7 @@ export const LEVELS = [
       T(0.1, 0.25, 'E1', 28), T(0.2, 0.13, 'E1', 10), T(0.9, 0.25, 'E2', 28), T(0.8, 0.13, 'E2', 10),
       T(0.5, 0.08, 'E3', 28), T(0.36, 0.05, 'E3', 10),
       T(0.5, 0.5, 'N', 130, 'core', { core: true, lv: 2 }),
-      T(0.25, 0.5, 'N', 14), T(0.75, 0.5, 'N', 14), T(0.5, 0.7, 'N', 12), T(0.5, 0.28, 'N', 12),
+      T(0.25, 0.5, 'N', 12, 'bastion'), T(0.75, 0.5, 'N', 12, 'bastion'), T(0.5, 0.7, 'N', 12), T(0.5, 0.28, 'N', 12),
       T(0.15, 0.7, 'N', 10, 'relay'), T(0.85, 0.7, 'N', 10, 'relay'),
     ],
     tankers: [K(0.7, 0.86, 'P'), K(0.2, 0.36, 'E1'), K(0.8, 0.36, 'E2'), K(0.36, 0.62, 'N', 14), K(0.64, 0.38, 'N', 14)],
@@ -345,7 +351,7 @@ export const LEVELS = [
       T(0.12, 0.14, 'E1', 28), T(0.26, 0.22, 'E1', 10), T(0.88, 0.14, 'E2', 28), T(0.74, 0.22, 'E2', 10),
       T(0.5, 0.36, 'E3', 24, 'fortress'), T(0.5, 0.24, 'E3', 10, 'relay'),
       T(0.12, 0.5, 'N', 14), T(0.88, 0.5, 'N', 14), T(0.5, 0.62, 'N', 16, 'relay'), T(0.32, 0.68, 'N', 10), T(0.7, 0.68, 'N', 10),
-      T(0.3, 0.38, 'N', 12), T(0.7, 0.38, 'N', 12), T(0.5, 0.07, 'N', 18, 'gateway'), T(0.14, 0.76, 'N', 10, 'gateway'),
+      T(0.3, 0.38, 'N', 12, 'bastion'), T(0.7, 0.38, 'N', 12, 'bastion'), T(0.5, 0.07, 'N', 18, 'gateway'), T(0.14, 0.76, 'N', 10, 'gateway'),
     ],
     tankers: [K(0.62, 0.78, 'P'), K(0.2, 0.22, 'E1'), K(0.8, 0.22, 'E2'), K(0.42, 0.44, 'E3'), K(0.12, 0.66, 'N', 14), K(0.88, 0.66, 'N', 14)],
     obstacles: [{ x: 0.32, y: 0.48, r: 0.045, kind: 'lava' }, { x: 0.68, y: 0.48, r: 0.045, kind: 'lava' }],
@@ -365,7 +371,7 @@ export const LEVELS = [
       T(0.5, 0.08, 'E1', 34, 'core', { core: true, lv: 2 }), T(0.28, 0.14, 'E1', 22, 'fortress'), T(0.72, 0.14, 'E1', 22, 'fortress'),
       T(0.09, 0.42, 'E2', 22), T(0.2, 0.3, 'E2', 12, 'relay'), T(0.91, 0.42, 'E3', 22), T(0.8, 0.3, 'E3', 12, 'relay'),
       T(0.14, 0.68, 'N', 15, 'gateway'), T(0.86, 0.68, 'N', 15, 'gateway'), T(0.5, 0.44, 'N', 24, 'gateway'),
-      T(0.5, 0.64, 'N', 14, 'relay'), T(0.32, 0.54, 'N', 12), T(0.68, 0.54, 'N', 12), T(0.5, 0.25, 'N', 20, 'fortress'),
+      T(0.5, 0.64, 'N', 14, 'relay'), T(0.32, 0.54, 'N', 12, 'bastion'), T(0.68, 0.54, 'N', 12, 'bastion'), T(0.5, 0.25, 'N', 20, 'fortress'),
     ],
     tankers: [K(0.6, 0.8, 'P'), K(0.4, 0.2, 'E1'), K(0.12, 0.3, 'E2'), K(0.88, 0.3, 'E3'), K(0.3, 0.7, 'N', 14), K(0.7, 0.7, 'N', 14)],
     obstacles: [{ x: 0.32, y: 0.37, r: 0.05, kind: 'lava' }, { x: 0.68, y: 0.37, r: 0.05, kind: 'lava' }],
@@ -377,9 +383,14 @@ export const LEVELS = [
 // multi-team levels where rivals start bunched together and wear each other
 // down, their starting towers get extra troops and level-2 production
 // (shown as stars on the tower). Tuned with the bot playthroughs in tests/.
+// Beginner edge: in levels 1–10 the player's starting towers hold extra soldiers so a new
+// player can learn links without being rushed. Tuned with the "easy" bot as the player.
+const PLAYER_EDGE = { 3: 8, 4: 8, 5: 14, 6: 10, 7: 8, 8: 12, 9: 10, 10: 12 };
 const RIVAL_EDGE = { 11: [4, 1], 12: [4, 1], 13: [8, 2], 17: [8, 2], 18: [12, 2], 19: [14, 2] }; // [extra troops, tower level]
 for (const l of LEVELS) {
   l.obstacles ||= []; l.tankers ||= []; l.energy ||= [];
+  const pe = PLAYER_EDGE[l.id];
+  if (pe) for (const t of l.towers) if (t.o === 'P') t.n += pe;
   const edge = RIVAL_EDGE[l.id];
   if (edge) for (const t of l.towers) if (t.o.startsWith('E')) { t.n += edge[0]; t.lv = Math.max(t.lv || 1, edge[1]); }
 }

@@ -12,10 +12,6 @@ export function settingsScreen() {
     sync();
     return h('div.setting', {}, h('div', { style: { display: 'flex', gap: '12px', alignItems: 'center' } }, icon(ic), h('div', {}, label, h('small', sub))), sw);
   };
-  const ratios = [0.25, 0.5, 0.75, 1];
-  const seg = h('div.seg', { role: 'group', 'aria-label': 'Default send ratio' });
-  const renderSeg = () => seg.replaceChildren(...ratios.map((r) => h(`button${store.get().settings.sendRatio === r ? '.on' : ''}`, { on: { click: () => { store.setSetting('sendRatio', r); renderSeg(); sfx('tap'); } } }, `${r * 100}%`)));
-  renderSeg();
 
   const reset = () => {
     const content = h('div', {},
@@ -37,12 +33,12 @@ export function settingsScreen() {
           volumeSlider('musicVol', 'Music volume'),
           toggle('sfx', 'Sound effects', 'Soldiers, tankers, coins, rewards', 'sound'),
           volumeSlider('sfxVol', 'Effects volume'),
-          h('div.setting', {}, h('div', {}, 'Default send ratio', h('small', 'Share of a tower’s soldiers sent per drag (keys 1–4 in battle)')), seg)),
+          ),
         h('div.card.about', {},
           h('b', 'How to play'), h('br'),
-          '• Press one of your towers and drag to another tower to send soldiers.', h('br'),
-          '• Drag across several of your towers to combine their armies.', h('br'),
-          '• Drag your tanker to a tower to drive it there. Tap your tower to upgrade or stop deploying. Keys: 1–4 ratio, S shield, R reinforce, P/Esc pause.', h('br'), h('br'),
+          '• Press one of your towers and drag to another tower to LINK them: soldiers keep flowing until you swipe across the track to break it.', h('br'),
+          '• Drag across several of your towers to link them all to one target. Towers hold up to 100 soldiers; Bastions never send but shoot nearby enemies.', h('br'),
+          '• Drag your tanker to a tower to drive it there. Tap your tower to upgrade or break its links. Keys: S shield, R reinforce, P/Esc pause.', h('br'), h('br'),
           h('b', 'About'), h('br'),
           'Optimum: Signal Wars is a free community game. Opti Coins are earned only by playing — there are no purchases. ',
           'The TurboCard is a digital collectible image: nothing is minted, no wallet is connected and no blockchain transaction ever happens.', h('br'), h('br'),

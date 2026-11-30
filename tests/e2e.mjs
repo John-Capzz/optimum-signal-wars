@@ -74,8 +74,10 @@ const tgt = await towerScreen('t.owner === 0 && t.troops < 8');
 const before = await page.evaluate(() => Math.floor(window.__osw.game.towers.find((t) => t.owner === 1).troops));
 await touchDrag(me, tgt);
 await page.waitForTimeout(150);
-const queued = await page.evaluate(() => { const g = window.__osw.game; const t = g.towers.find((x) => x.owner === 1); return g.pendingFrom(t.id) + g.soldiers.length; });
-ok(Math.abs(queued - Math.floor(before / 2)) <= 1, `touch drag orders 50% of the tower (${queued} of ${before})`);
+const linkInfo = await page.evaluate(() => window.__osw.game.activeLinks.filter((d) => d.owner === 1).map((d) => [d.src, d.tgt, Number.isFinite(d.remaining)]));
+ok(linkInfo.length === 1 && linkInfo[0][1] === tgt.id && linkInfo[0][2] === false, `touch drag creates one continuous link (${JSON.stringify(linkInfo)})`);
+ok(await page.locator('.ratio').count() === 0 && await page.locator('.link-hint').count() === 1, 'percentage buttons are gone; the link hint is shown');
+void before;
 ok(await page.evaluate(() => window.__osw.game.soldiers.length > 0 || window.__osw.game.dispatches.length > 0), 'soldiers are marching');
 await page.waitForFunction((id) => window.__osw.game.towers[id].owner === 1, tgt.id, { timeout: 30000 }).catch(() => {});
 ok(await page.evaluate((id) => window.__osw.game.towers[id].owner === 1, tgt.id), 'neutral tower captured');
@@ -100,35 +102,71 @@ await page.waitForTimeout(200);
 ok(await page.evaluate(() => !!window.__osw.game.towers.find((t) => t.protect).shield), 'Propagation Shield cast from the UI');
 ok((await page.locator('.ability:not(.gold) .count').innerText()) === '1', 'shield charge consumed');
 
-console.log('• v2: one-by-one deployment (real touch)');
+console.log('• v3: continuous link, halfway rule, swipe-to-cut (real touch)');
 await page.evaluate(() => window.__go('battle', { levelId: 2 }));
 await page.waitForTimeout(600);
 const me2 = await towerScreen('t.owner === 1');
-const tgt2 = await towerScreen('t.owner === 0');
-const t2before = await page.evaluate(() => window.__osw.game.towers.find((t) => t.owner === 1).troops);
-await page.locator('.ratio button').nth(3).tap(); // 100 %
+const tgt2 = await towerScreen('t.owner === 0 && t.type === "relay"');
 await touchDrag(me2, tgt2);
-await page.waitForTimeout(120);
-const early = await page.evaluate(() => ({ out: window.__osw.game.soldiers.length, pending: window.__osw.game.pendingFrom(window.__osw.game.towers.find((t) => t.owner === 1).id) }));
-ok(early.out <= 2 && early.pending >= 15, `right after release only ${early.out} soldier(s) have left, ${early.pending} still queued`);
+await page.waitForTimeout(150);
+ok(await page.evaluate(() => window.__osw.game.activeLinks.filter((d) => d.owner === 1).length === 1), 'link created by touch');
 // route rule: the 2nd soldier only leaves once the 1st is past halfway
 const rule = await page.evaluate(() => new Promise((resolve) => {
-  const g = window.__osw.game; const first = g.soldiers[0]; let firstProgressAtSecond = null;
+  const g = window.__osw.game; const first = g.soldiers[0]; let at2 = null;
   const iv = setInterval(() => {
-    if (g.soldiers.length >= 2 && firstProgressAtSecond == null) firstProgressAtSecond = first.alive ? g.routeProgress(first) : 1;
-    if (firstProgressAtSecond != null) { clearInterval(iv); resolve({ p: firstProgressAtSecond, n: g.soldiers.length }); }
+    if (g.soldiers.length >= 2 && at2 == null) at2 = first.alive ? g.routeProgress(first) : 1;
+    if (at2 != null) { clearInterval(iv); resolve(at2); }
   }, 16);
-  setTimeout(() => { clearInterval(iv); resolve({ p: null, n: g.soldiers.length }); }, 12000);
+  setTimeout(() => { clearInterval(iv); resolve(null); }, 12000);
 }));
-ok(rule.p != null && rule.p >= 0.5, `the 2nd soldier left only when the 1st was ${rule.p == null ? '?' : Math.round(rule.p * 100)}% of the way (≥ 50%)`);
-// stop deploying from the tower menu
+ok(rule != null && rule >= 0.5, `the 2nd soldier left only when the 1st was ${rule == null ? '?' : Math.round(rule * 100)}% of the way (≥ 50%)`);
+await page.waitForTimeout(2500);
+const flowing = await page.evaluate(() => window.__osw.game.stats.sent);
+ok(flowing >= 3, `soldiers keep flowing without any new order (${flowing} sent)`);
+// swipe across the middle of the track, perpendicular to it
+const cutLine = await page.evaluate(() => {
+  const { game, renderer } = window.__osw; const d = game.activeLinks.find((x) => x.owner === 1);
+  const seg = game.linkSegment(d);
+  const mx = seg.ax + (seg.bx - seg.ax) * 0.55, my = seg.ay + (seg.by - seg.ay) * 0.55;
+  const L = Math.hypot(seg.bx - seg.ax, seg.by - seg.ay); const nx = -(seg.by - seg.ay) / L, ny = (seg.bx - seg.ax) / L;
+  const a = renderer.worldToScreen(mx - nx * 120, my - ny * 120), b = renderer.worldToScreen(mx + nx * 120, my + ny * 120);
+  return { a, b, onRoad: game.soldiers.length };
+});
+const sentAtCut = await page.evaluate(() => window.__osw.game.stats.sent);
+await touchDrag(cutLine.a, cutLine.b, 10);
+await page.waitForTimeout(100);
+ok(await page.evaluate(() => window.__osw.game.activeLinks.filter((d) => d.owner === 1).length === 0), 'swiping across the track with a finger breaks the link');
+ok(await page.locator('.tower-menu').count() === 0, 'the swipe did not open a tower menu or select anything');
+const roadAfter = await page.evaluate(() => window.__osw.game.soldiers.length);
+ok(roadAfter >= Math.min(1, cutLine.onRoad), 'soldiers already on the road keep going');
+await page.waitForTimeout(4000);
+ok(await page.evaluate(() => window.__osw.game.stats.sent) === sentAtCut, 'no new soldier leaves after the cut');
+// tower menu still offers "Break links" as an alternative
+await touchDrag(me2, tgt2);
+await page.waitForTimeout(150);
 await page.touchscreen.tap(me2.x, me2.y);
 await page.waitForSelector('.tower-menu');
-const stopBtn = page.locator('.tower-menu .btn.red');
-ok(await stopBtn.count() === 1, 'tower menu offers "Stop deploying"');
-await stopBtn.tap();
-ok(await page.evaluate(() => window.__osw.game.dispatches.filter((d) => d.owner === 1).length === 0), 'stop deploying cancels the queue');
-await page.locator('.ratio button').nth(1).tap();
+const brk = page.locator('.tower-menu .btn.red');
+ok(await brk.count() === 1, 'tower menu offers "Break link"');
+await brk.tap();
+ok(await page.evaluate(() => window.__osw.game.activeLinks.filter((d) => d.owner === 1).length === 0), '…which also breaks the link');
+
+console.log('• v3: bastions in the browser (level 6)');
+await page.evaluate((k) => { const s = JSON.parse(localStorage.getItem(k)); for (let i = 1; i <= 5; i++) s.levels[i] = { completed: true, stars: 1, bestTime: 99, plays: 1 }; localStorage.setItem(k, JSON.stringify(s)); }, KEY);
+await page.evaluate(() => window.__go('battle', { levelId: 6 }));
+await page.waitForTimeout(500);
+const bast = await page.evaluate(() => { const g = window.__osw.game; const b = g.towers.find((t) => t.type === 'bastion'); return b && { owner: b.owner, cap: g.capOf(b) }; });
+ok(bast && bast.owner === 0 && bast.cap === 60, 'level 6 has a neutral grey bastion');
+const shotsSeen = await page.evaluate(() => new Promise((resolve) => {
+  const g = window.__osw.game; let shots = 0;
+  const b = g.towers.find((t) => t.type === 'bastion');
+  const mine = g.towers.filter((t) => t.owner === 1);
+  for (const t of mine) g.createLink(1, t.id, b.id);
+  const orig = g.update.bind(g);
+  g.update = (dt) => { orig(dt); shots += g.events.filter((e) => e.type === 'tower_shot').length; };
+  setTimeout(() => resolve(shots), 9000);
+}));
+ok(shotsSeen > 0, `the neutral bastion fires at soldiers approaching it (${shotsSeen} shots)`);
 
 console.log('• v2: tankers + reinforcement via UI (level 7 / 4)');
 await page.evaluate((k) => { const s = JSON.parse(localStorage.getItem(k)); for (let i = 1; i <= 6; i++) s.levels[i] = { completed: true, stars: 1, bestTime: 99, plays: 1 }; localStorage.setItem(k, JSON.stringify(s)); }, KEY);
@@ -197,7 +235,7 @@ s = await save();
 ok(s.coins === c2 - 60 && s.upgrades.strength === 1, 'upgrade costs 60 and levels up');
 await page.evaluate(() => window.__go('battle', { levelId: 1 }));
 await page.waitForTimeout(400);
-ok(await page.evaluate(() => window.__osw.game.owners[1].mods.attack) === 1.05, 'upgrade affects gameplay (attack ×1.05)');
+ok(await page.evaluate(() => { const m = window.__osw.game.owners[1].mods; return m.attack === 1.1 && m.soldierHp === 1.1; }), 'upgrade affects gameplay (attack and soldier health ×1.10)');
 await page.reload(); await tap(); await page.waitForSelector('.menu');
 ok((await save()).upgrades.strength === 1, 'upgrades persist after refresh');
 

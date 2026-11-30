@@ -1,23 +1,25 @@
 // Computer opponents. They use exactly the same commands as the player
-// (sendCount, moveTanker, upgradeTower, castShield, useReinforce) and see the
-// same board — no bonus troops, no instant captures, no teleporting.
+// (createLink / breakLink, moveTanker, upgradeTower, castShield, useReinforce)
+// and see the same board — no bonus troops, no instant captures, no teleporting.
 //
-// Each think: (1) defend threatened towers, (2) drive tankers, (3) pick the
-// best opportunity among ALL other teams and neutrals (no player bias),
-// (4) maybe upgrade — or wait if nothing is worth it.
-import { NEUTRAL_ID, TOWER_TYPES, SOLDIER_SPEED } from './constants.js';
+// v3: troops flow through continuous links. Each think the AI
+//  (0) maintains its links (closes finished, stalled or risky ones),
+//  (1) defends threatened towers, (2) drives tankers,
+//  (3) opens links towards the best opportunity among ALL other teams and
+//      neutrals (no player bias, bastion fire zones avoided),
+//  (4) maybe grabs a power-up or upgrades — or simply waits.
+import { NEUTRAL_ID, TOWER_TYPES, SOLDIER_SPEED, BASTION, MAX_LINKS_PER_TOWER, ROUTE_GAP } from './constants.js';
 import { dist, segmentHitsCircle } from '../core/math.js';
 
 export const AI_PROFILES = {
   // think: seconds between decisions; margin: extra force required; reserve: share kept home;
-  // blunder: chance of a sub-optimal pick; actions: max orders per think; patience: chance to
-  // wait when the best option is weak; focus: preference for the currently strongest rival.
-  passive: { think: 3.4, margin: 0.45, reserve: 0.35, blunder: 0.35, actions: 1, shield: false, upgrade: false, defend: 0.5, patience: 0.5, expand: 1.0, focus: 0, tank: 0.5 },
-  easy:    { think: 2.6, margin: 0.35, reserve: 0.3,  blunder: 0.25, actions: 1, shield: false, upgrade: true,  defend: 0.7, patience: 0.4, expand: 1.0, focus: 0, tank: 0.7 },
-  medium:  { think: 1.9, margin: 0.25, reserve: 0.25, blunder: 0.15, actions: 2, shield: true,  upgrade: true,  defend: 0.9, patience: 0.3, expand: 1.0, focus: 0.1, tank: 0.9 },
-  hard:    { think: 1.4, margin: 0.2,  reserve: 0.2,  blunder: 0.08, actions: 2, shield: true,  upgrade: true,  defend: 1.0, patience: 0.2, expand: 1.05, focus: 0.2, tank: 1 },
-  brutal:  { think: 1.0, margin: 0.15, reserve: 0.15, blunder: 0.04, actions: 3, shield: true,  upgrade: true,  defend: 1.0, patience: 0.1, expand: 1.1, focus: 0.3, tank: 1 },
-  // Hold-the-Line attacker: relentless, aims at the protected Core.
+  // blunder: chance of a sub-optimal pick; actions: max new links per think; patience: chance to
+  // wait when the best option is weak; focus: preference for the strongest rival.
+  passive: { think: 3.6, margin: 0.5,  reserve: 0.4,  blunder: 0.35, actions: 1, shield: false, upgrade: false, defend: 0.5, patience: 0.6, expand: 1.0, focus: 0, tank: 0.5 },
+  easy:    { think: 2.8, margin: 0.4,  reserve: 0.3,  blunder: 0.25, actions: 1, shield: false, upgrade: true,  defend: 0.7, patience: 0.45, expand: 1.0, focus: 0, tank: 0.7 },
+  medium:  { think: 2.0, margin: 0.3,  reserve: 0.25, blunder: 0.15, actions: 2, shield: true,  upgrade: true,  defend: 0.9, patience: 0.3, expand: 1.0, focus: 0.1, tank: 0.9 },
+  hard:    { think: 1.5, margin: 0.2,  reserve: 0.2,  blunder: 0.08, actions: 2, shield: true,  upgrade: true,  defend: 1.0, patience: 0.2, expand: 1.05, focus: 0.2, tank: 1 },
+  brutal:  { think: 1.1, margin: 0.15, reserve: 0.15, blunder: 0.04, actions: 3, shield: true,  upgrade: true,  defend: 1.0, patience: 0.1, expand: 1.1, focus: 0.3, tank: 1 },
   siege:   { think: 2.4, margin: 0.15, reserve: 0.15, blunder: 0.1,  actions: 2, shield: false, upgrade: false, defend: 0.6, patience: 0, expand: 0.7, focus: 0, tank: 1, coreHunter: true },
 };
 
@@ -28,6 +30,7 @@ export class AIController {
     this.p = AI_PROFILES[profileName] || AI_PROFILES.easy;
     this.rand = rand;
     this.timer = 1.2 + this.p.think * (0.6 + rand() * 0.6); // grace period at start
+    this.watch = new Map(); // link id → { t, defenders } for stall detection
   }
 
   update(dt) {
@@ -38,23 +41,51 @@ export class AIController {
     this.think();
   }
 
+  myLinks() { return this.g.dispatches.filter((d) => d.owner === this.id && !Number.isFinite(d.remaining)); }
+  linkCount(towerId) { return this.myLinks().filter((d) => d.src === towerId).length; }
+
   think() {
     const g = this.g, me = this.id;
     const mine = g.towers.filter((t) => t.owner === me);
+    const sources = mine.filter((t) => !g.isBastion(t));
     const incoming = g.incomingMap();
-    const spare = new Map();
     const threat = new Map();
-
     for (const t of mine) {
       const inc = incoming.get(t.id) || {};
       let hostile = 0;
       for (const [o, v] of Object.entries(inc)) if (+o !== me) hostile += v * (g.owners[o]?.mods.attack || 1);
       const friendly = inc[me] || 0;
-      const shield = t.shield ? t.shield.absorb : 0;
-      threat.set(t.id, (t.troops + friendly) * g.defOf(t) + shield - hostile);
-      const reserve = t.protect || t.core ? Math.max(0.75, this.p.reserve) : this.p.reserve;
-      const keep = Math.max(t.troops * reserve, hostile > 0 ? Math.min(t.troops, hostile / g.defOf(t) + 2) : 0);
-      spare.set(t.id, Math.max(0, Math.floor(g.availableAt(t) - keep)));
+      threat.set(t.id, (t.troops + friendly * 0.5) * g.defOf(t) + (t.shield ? t.shield.absorb : 0) - hostile);
+    }
+    const reserveOf = (t) => t.troops * (t.protect || t.core ? Math.max(0.6, this.p.reserve) : this.p.reserve);
+
+    // 0) maintain links
+    for (const d of this.myLinks()) {
+      const src = g.towers[d.src];
+      if (d.kind !== 'tower') continue;
+      const tgt = g.towers[d.tgt];
+      if (tgt.owner === me) {
+        // reinforcement / just-captured: stop once the target is safe and comfortably stocked
+        const safe = (threat.get(tgt.id) ?? 0) > 0;
+        const stocked = tgt.troops >= (g.isBastion(tgt) ? 35 : 30) || tgt.troops >= g.capOf(tgt) * 0.9;
+        if ((safe && stocked) || (threat.get(src.id) ?? 0) < 0) { g.breakLink(me, d.id); this.watch.delete(d.id); }
+        continue;
+      }
+      // attacking: give up when the source is in danger, drained below its home garrison
+      // (unless the target is about to fall), or when the attack has stalled
+      const defenders = tgt.troops * g.defOf(tgt);
+      const onRoad = g.soldiers.filter((x) => x.alive && x.owner === me && x.tgt === tgt.id && x.kind === 'tower').length;
+      const finishing = defenders + 1 <= onRoad * g.owners[me].mods.attack;
+      const homeGuard = 6 + this.p.reserve * 30;
+      if (!finishing && (((threat.get(src.id) ?? 0) < 0 && src.troops < reserveOf(src) + 2) || src.troops < homeGuard * 0.5)) {
+        g.breakLink(me, d.id); this.watch.delete(d.id); continue;
+      }
+      const w = this.watch.get(d.id);
+      if (!w) this.watch.set(d.id, { t: g.time, defenders });
+      else if (g.time - w.t > 14) {
+        if (defenders >= w.defenders - 1) { g.breakLink(me, d.id); this.watch.delete(d.id); } // not gaining: re-plan
+        else this.watch.set(d.id, { t: g.time, defenders });
+      }
     }
 
     let actions = this.p.actions;
@@ -66,45 +97,52 @@ export class AIController {
         if (actions <= 0) break;
         const deficit = -threat.get(t.id);
         const o = g.owners[me];
-        if (o.reinforces > 0 && deficit > 4) { g.useReinforce(me, t.id); actions--; continue; }
+        if (o.reinforces > 0 && deficit > 4 && !t.surge) { g.useReinforce(me, t.id); actions--; continue; }
         if (this.p.shield && o.shields > 0 && deficit > 6 && !t.shield) { g.castShield(me, t.id); actions--; continue; }
-        const helpers = mine.filter((h) => h !== t && spare.get(h.id) > 3 && g.canLink(h, t))
-          .sort((a, b) => dist(a.x, a.y, t.x, t.y) - dist(b.x, b.y, t.x, t.y));
-        let need = deficit / g.defOf(t) + 3;
-        for (const h of helpers) {
-          if (need <= 0) break;
-          const n = Math.min(spare.get(h.id), Math.ceil(need));
-          if (g.sendCount(me, h.id, t.id, n)) { spare.set(h.id, spare.get(h.id) - n); need -= n; }
-        }
-        actions--;
+        const helpers = sources.filter((h) => h !== t && h.troops - reserveOf(h) > 4 && g.canLink(h, t) &&
+          !g.hasLink(me, h.id, t.id) && this.linkCount(h.id) < MAX_LINKS_PER_TOWER)
+          .sort((a, b) => dist(a.x, a.y, t.x, t.y) - dist(b.x, b.y, t.x, t.y)).slice(0, 2);
+        for (const h of helpers) g.createLink(me, h.id, t.id);
+        if (helpers.length) actions--;
       }
     }
 
-    // 2) tankers: guard a threatened tower, otherwise roll on a weak reachable enemy tower
+    // 1b) keep our bastions manned: an empty bastion stops firing
+    if (actions > 0) {
+      for (const b of mine.filter((t) => g.isBastion(t) && t.troops < 20)) {
+        if (this.myLinks().some((d) => d.tgt === b.id)) continue;
+        const h = sources.filter((x) => x.troops - reserveOf(x) > 10 && g.canLink(x, b) && this.linkCount(x.id) < MAX_LINKS_PER_TOWER)
+          .sort((p, q) => dist(p.x, p.y, b.x, b.y) - dist(q.x, q.y, b.x, b.y))[0];
+        if (h && g.createLink(me, h.id, b.id)) { actions--; break; }
+      }
+    }
+
+    // 2) tankers
     this.driveTankers(mine, threat);
 
-    // 3) attack / expand (towers and neutral tankers)
+    // 3) attack / expand
     let tries = 0;
-    while (actions > 0 && tries++ < 3 && mine.length) {
-      const plan = this.bestAttack(mine, spare, incoming);
+    while (actions > 0 && tries++ < 3 && sources.length) {
+      const plan = this.bestAttack(sources, reserveOf, incoming);
       if (!plan) break;
-      if (plan.score < 6 && this.rand() < this.p.patience) break; // wait for a better opening
-      for (const [sid, n] of plan.sources) {
-        if (g.sendCount(me, sid, plan.id, n, plan.kind)) spare.set(sid, spare.get(sid) - n);
-      }
+      const dominant = g.strengthOf(me) > 1.8 * Math.max(...Object.values(g.owners).filter((o) => o.id !== me && !o.eliminated).map((o) => g.strengthOf(o.id)), 1);
+      if (!dominant && plan.score < 6 && this.rand() < this.p.patience) break; // wait for a better opening
+      let made = 0;
+      for (const sid of plan.sources) if (g.createLink(me, sid, plan.id, plan.kind)) made++;
+      if (!made) break;
       actions--;
     }
 
-    // 3b) go for power-ups: send a small squad along a route that passes through an active pickup
-    if (actions > 0 && mine.length && this.rand() < 0.6) {
-      if (this.grabPickup(mine, spare)) actions--;
+    // 3b) power-ups: a short finite run through an active pickup
+    if (actions > 0 && sources.length && this.rand() < 0.5) {
+      if (this.grabPickup(sources, reserveOf)) actions--;
     }
 
-    // 4) upgrade a safe, full tower
+    // 4) upgrade a safe, well-stocked tower
     if (this.p.upgrade && actions > 0) {
       const cand = mine.filter((t) => g.upgradeCost(t) != null && threat.get(t.id) > 0 &&
-        t.troops >= g.capOf(t) * 0.85 && g.availableAt(t) - g.upgradeCost(t) >= 8);
-      if (cand.length && this.rand() < 0.6) g.upgradeTower(me, cand[0].id);
+        t.troops >= 40 && t.troops - g.upgradeCost(t) >= 20);
+      if (cand.length && this.rand() < 0.5) g.upgradeTower(me, cand[0].id);
     }
   }
 
@@ -116,7 +154,6 @@ export class AIController {
     return v;
   }
 
-  /** The strongest rival, so "focus" can gang up on the leader. */
   leader() {
     let best = null, bs = -1;
     for (const o of Object.values(this.g.owners)) {
@@ -127,33 +164,41 @@ export class AIController {
     return best;
   }
 
+  /** Does the route a→b pass through the firing zone of a bastion that would shoot us? */
+  dangerOnRoute(ax, ay, bx, by, exceptId) {
+    let n = 0;
+    for (const t of this.g.towers) {
+      if (!this.g.isBastion(t) || t.id === exceptId || t.owner === this.id) continue;
+      if (t.owner !== NEUTRAL_ID && t.troops < 1) continue;
+      if (segmentHitsCircle(ax, ay, bx, by, t.x, t.y, BASTION.range * 0.9)) n++;
+    }
+    return n;
+  }
+
   pathPickupBonus(ax, ay, bx, by) {
     let b = 0;
     for (const e of this.g.pickups) if (e.active && segmentHitsCircle(ax, ay, bx, by, e.x, e.y, 45)) b += 0.5;
     return b;
   }
 
-  grabPickup(mine, spare) {
+  grabPickup(sources, reserveOf) {
     const g = this.g, me = this.id;
     let best = null, bd = Infinity;
     for (const e of g.pickups) {
       if (!e.active) continue;
-      // already someone of ours on the way?
       if (g.soldiers.some((s) => s.owner === me && segmentHitsCircle(s.x, s.y, s.ex, s.ey, e.x, e.y, 30))) continue;
-      for (const a of mine) {
-        if (spare.get(a.id) < 3) continue;
+      for (const a of sources) {
+        if (a.troops - reserveOf(a) < 3) continue;
         for (const b of g.towers) {
           if (b === a || !g.canLink(a, b) || !segmentHitsCircle(a.x, a.y, b.x, b.y, e.x, e.y, 26)) continue;
-          // prefer routes that end at our own tower (a safe reinforcement run)
+          if (this.dangerOnRoute(a.x, a.y, b.x, b.y, b.id)) continue;
           const d = dist(a.x, a.y, e.x, e.y) + (b.owner === me ? 0 : 250);
           if (d < bd) { bd = d; best = { a, b }; }
         }
       }
     }
     if (!best || bd > 900) return false;
-    const n = best.b.owner === me ? 3 : Math.min(spare.get(best.a.id), 6);
-    if (g.sendCount(me, best.a.id, best.b.id, n)) { spare.set(best.a.id, spare.get(best.a.id) - n); return true; }
-    return false;
+    return g.sendCount(me, best.a.id, best.b.id, best.b.owner === me ? 2 : 3) > 0;
   }
 
   driveTankers(mine, threat) {
@@ -177,77 +222,78 @@ export class AIController {
     }
   }
 
-  bestAttack(mine, spare, incoming) {
+  bestAttack(sources, reserveOf, incoming) {
     const g = this.g, me = this.id;
     const atk = g.owners[me].mods.attack;
     const speed = SOLDIER_SPEED * g.owners[me].mods.speed;
     const lead = this.leader();
     const options = [];
+    const homeGuard = 6 + this.p.reserve * 30;
+    const usable = sources.filter((s) => s.troops - Math.max(reserveOf(s), homeGuard * 0.5) >= 4 && this.linkCount(s.id) < MAX_LINKS_PER_TOWER);
     const consider = (target, kind, defenders, def, worth, isNeutral, ownerId) => {
-      let closest = null, cd = Infinity;
-      for (const s of mine) {
-        if (spare.get(s.id) < 2 || !g.canLinkPoints(s.x, s.y, target.x, target.y)) continue;
-        const d = dist(s.x, s.y, target.x, target.y);
-        if (d < cd) { cd = d; closest = s; }
-      }
-      if (!closest) return;
-      const mineIncoming = kind === 'tower' ? ((incoming.get(target.id) || {})[me] || 0) : 0;
-      let cost = (defenders * def) / atk - mineIncoming;
-      if (cost <= 0) return; // already being taken
-      // Soldiers arrive one by one (route rule), so the target keeps producing while the
-      // stream arrives: with arrival rate R from up to 3 routes and production p, the
-      // stream must outpace p. Skip hopeless single-stream attacks.
+      const routes = usable.filter((s) => g.canLinkPoints(s.x, s.y, target.x, target.y) && !g.hasLink(me, s.id, target.id, kind))
+        .sort((a, b) => dist(a.x, a.y, target.x, target.y) - dist(b.x, b.y, target.x, target.y));
+      if (!routes.length) return;
+      const cd = dist(routes[0].x, routes[0].y, target.x, target.y);
+      // what is already flowing there: soldiers on the road + the rate of our existing links
+      const existing = this.myLinks().filter((d) => d.tgt === target.id && d.kind === kind);
+      const onRoad = g.soldiers.filter((s) => s.alive && s.owner === me && s.tgt === target.id && s.kind === kind).length;
+      const rNow = existing.reduce((a, d) => a + g.linkRate(d), 0);
       const prod = kind === 'tower' && target.owner !== NEUTRAL_ID ? g.prodOf(target) * def / atk : 0;
+      if (existing.length && rNow > prod * 1.5 + 0.15) return; // our current flow is already winning
+      let cost = (defenders * def) / atk + 1 - onRoad; // +1: the garrison must drop BELOW zero to flip
+      if (cost <= 0) return;
+      // single-file arrival: the target keeps producing while the stream comes in
+      const picked = routes.slice(0, 5); // up to 5 towers can pour into one target
       if (prod > 0) {
-        const routes = mine.filter((s) => spare.get(s.id) >= 2 && g.canLinkPoints(s.x, s.y, target.x, target.y))
-          .map((s) => speed / (0.5 * dist(s.x, s.y, target.x, target.y))).sort((a, b) => b - a).slice(0, 3);
-        const R = routes.reduce((a, b) => a + b, 0);
+        const R = rNow + picked.reduce((a, s) => a + speed / (ROUTE_GAP * dist(s.x, s.y, target.x, target.y)), 0);
         if (R <= prod * 1.15) return;
         cost = cost / (1 - prod / R);
       }
-      const need = Math.max(1, cost) * (1 + this.p.margin) + 2;
+      // safety margin grows with the target but is capped, so full (100) towers stay attackable
+      const need = Math.max(1, cost) + Math.min(Math.max(1, cost) * this.p.margin, 20) + 2;
+      // pick the fewest sources whose stock covers the need
+      const chosen = [];
+      let sum = 0;
+      let rate = rNow;
+      for (const s of picked) {
+        // enough soldiers in stock AND a combined flow that outpaces the target's production
+        if (sum >= need && rate > prod * 1.3) break;
+        chosen.push(s.id);
+        sum += s.troops - Math.max(reserveOf(s), homeGuard * 0.5);
+        rate += speed / (ROUTE_GAP * dist(s.x, s.y, target.x, target.y));
+      }
+      if (rate <= prod * 1.3) return;
+      if (sum < need) return;
       let value = worth * (isNeutral ? this.p.expand : 1);
       if (!isNeutral && ownerId === lead) value *= 1 + this.p.focus;
       if (this.p.coreHunter && target.protect) value *= 2.5;
-      value += this.pathPickupBonus(closest.x, closest.y, target.x, target.y);
-      const score = (value * 100) / (need + cd / 30);
-      options.push({ id: target.id, kind, target, need, score });
+      // bastion fire zones on the way make an attack costly (unless that bastion is the target)
+      const danger = this.dangerOnRoute(routes[0].x, routes[0].y, target.x, target.y, target.id);
+      if (danger) value *= 0.35 ** danger;
+      value += this.pathPickupBonus(routes[0].x, routes[0].y, target.x, target.y);
+      options.push({ id: target.id, kind, sources: chosen, score: (value * 100) / (need + cd / 30) });
     };
     for (const t of g.towers) {
       if (t.owner === me) continue;
       let defenders = t.troops;
+      void incoming;
       if (t.owner !== NEUTRAL_ID) defenders = Math.min(g.capOf(t), defenders + g.prodOf(t) * (300 / speed));
       const shield = t.shield ? t.shield.absorb / g.defOf(t) : 0;
-      consider(t, 'tower', defenders + shield, g.defOf(t), this.worth(t), t.owner === NEUTRAL_ID, t.owner);
+      // bastions shoot the stream on its way in: roughly one soldier lost per shot cycle
+      const bastionTax = g.isBastion(t) && (t.owner === NEUTRAL_ID || t.troops >= 1) ? 4 : 0;
+      consider(t, 'tower', defenders + shield + bastionTax, g.defOf(t), this.worth(t), t.owner === NEUTRAL_ID, t.owner);
     }
     for (const k of g.tankers) {
       if (!k.alive || k.owner === me) continue;
       if (k.owner === NEUTRAL_ID) { consider(k, 'tank', k.crew + 1, 1, 1.5, true, 0); continue; }
-      // enemy tanker: a soldier deals ~5 dmg/s and the tanker kills ~1 soldier per shot,
-      // so roughly hp/12 + 6 soldiers bring it down. Priority if it is shelling one of our towers.
       const besiegesUs = k.state === 'siege' && g.towers[k.tgt]?.owner === me;
       const lastAsset = !g.towers.some((t) => t.owner === k.owner);
       consider(k, 'tank', k.hp / 12 + 6, 1, 1.4 + (besiegesUs ? 1.5 : 0) + (lastAsset ? 2 : 0), false, k.owner);
     }
     if (!options.length) return null;
     options.sort((a, b) => b.score - a.score);
-    let pickIdx = 0;
-    if (options.length > 1 && this.rand() < this.p.blunder) pickIdx = 1;
-
-    for (let i = pickIdx; i < Math.min(options.length, pickIdx + 4); i++) {
-      const o = options[i];
-      const srcs = mine.filter((s) => spare.get(s.id) >= 2 && g.canLinkPoints(s.x, s.y, o.target.x, o.target.y))
-        .sort((a, b) => dist(a.x, a.y, o.target.x, o.target.y) - dist(b.x, b.y, o.target.x, o.target.y));
-      let sum = 0;
-      const sources = [];
-      for (const s of srcs) {
-        if (sum >= o.need) break;
-        const n = Math.min(spare.get(s.id), Math.ceil(o.need - sum));
-        sources.push([s.id, n]);
-        sum += n;
-      }
-      if (sum >= o.need) return { id: o.id, kind: o.kind, sources, score: o.score };
-    }
-    return null;
+    const pick = options.length > 1 && this.rand() < this.p.blunder ? options[1] : options[0];
+    return pick;
   }
 }

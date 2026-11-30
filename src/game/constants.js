@@ -12,6 +12,7 @@ export const TOWER_TYPES = {
   relay:    { name: 'Relay',    prod: 0.8, cap: 30, def: 0.9, radius: 40, value: 1.3 },
   fortress: { name: 'Fortress', prod: 0.35, cap: 60, def: 1.6, radius: 52, value: 1.4 },
   core:     { name: 'Core',     prod: 0.6, cap: 70, def: 1.3, radius: 58, value: 1.8 },
+  bastion:  { name: 'Bastion',  prod: 0,    cap: 60, def: 1.4, radius: 48, value: 1.5 },
   gateway:  { name: 'Optimum Gateway', prod: 0.3, cap: 40, def: 1.0, radius: 50, value: 1.6 },
 };
 
@@ -22,6 +23,10 @@ export const LEVEL_MULT = {
 };
 export const UPGRADE_TROOP_COST = [15, 30]; // level 1->2, 2->3
 export const MAX_TOWER_LEVEL = 3;
+export const TOWER_CAPACITY = 100;          // stored-soldier limit of every normal tower
+export const MAX_LINKS_PER_TOWER = 3;       // continuous links one tower can run at once
+// Bastion (defensive tower): never sends soldiers, produces none, shoots enemies in range.
+export const BASTION = { cap: 60, range: 175, dmg: 5, cd: 1.0 };
 
 // ---- soldiers (every soldier is one individual unit = one troop) ----
 export const SOLDIER_SPEED = 150;          // units / second

@@ -1,5 +1,9 @@
 // Pointer input for the battlefield (mouse, touch and pen via Pointer Events).
 //
+// v3: dragging from your tower(s) to a target creates CONTINUOUS LINKS.
+// Pressing on open ground and swiping across one of your coloured tracks CUTS
+// that link (the cut never selects towers or starts a link).
+//
 // Press on one of your towers and drag. Passing over more of your towers adds
 // them as extra sources. Release on any tower to send. Releasing on one of the
 // sources reinforces it from the others. A short tap on your tower opens its
@@ -85,11 +89,39 @@ export class BattleInput {
       this.drag = { sources: [t.id], startId: t.id, x: w.x, y: w.y, sx, sy, moved: false, target: null, targetTank: null, preview: 0, pid: e.pointerId };
       this.h.onSelect?.(t.id);
     } else {
-      this.h.onEmptyTap?.(t ? t.id : null);
+      // swipe-to-cut gesture (starts anywhere that is not one of your towers/tankers)
+      this.canvas.setPointerCapture?.(e.pointerId);
+      const w = this.r.screenToWorld(sx, sy);
+      this.cut = { pid: e.pointerId, points: [w], sx, sy, moved: false, cutIds: [], startTower: t ? t.id : null };
+    }
+  }
+
+  /** Did the swipe segment p→q cross (or graze) one of the player's link tracks? */
+  cutLinks(p, q) {
+    const tol = this.r.px(10);
+    for (const d of this.g.activeLinks) {
+      if (d.owner !== PLAYER_ID || Number.isFinite(d.remaining)) continue; // only your continuous links
+      const seg = this.g.linkSegment(d);
+      if (!seg || this.cut.cutIds.includes(d.id)) continue;
+      const a = { x: seg.ax, y: seg.ay }, b = { x: seg.bx, y: seg.by };
+      if (segmentsCross(p, q, a, b) || segDist(q, a, b) < tol) {
+        this.cut.cutIds.push(d.id);
+        this.h.onCut?.(d.id);
+      }
     }
   }
 
   onMove(e) {
+    if (this.cut && e.pointerId === this.cut.pid) {
+      const { sx, sy } = this.local(e);
+      if (!this.cut.moved && Math.hypot(sx - this.cut.sx, sy - this.cut.sy) > 8) this.cut.moved = true;
+      const w = this.r.screenToWorld(sx, sy);
+      const prev = this.cut.points[this.cut.points.length - 1];
+      this.cut.points.push(w);
+      if (this.cut.points.length > 24) this.cut.points.shift();
+      if (this.cut.moved) this.cutLinks(prev, w);
+      return;
+    }
     const d = this.drag;
     if (!d || e.pointerId !== d.pid) return;
     const { sx, sy } = this.local(e);
@@ -119,6 +151,12 @@ export class BattleInput {
   }
 
   onUp(e) {
+    if (this.cut && e.pointerId === this.cut.pid) {
+      const c = this.cut;
+      this.cut = null;
+      if (!c.moved) this.h.onEmptyTap?.(c.startTower); // plain tap on open ground / enemy tower
+      return;
+    }
     const d = this.drag;
     if (!d || e.pointerId !== d.pid) return;
     this.drag = null;
@@ -141,5 +179,22 @@ export class BattleInput {
     this.h.onSend?.(sources, t.id);
   }
 
-  onCancel() { this.drag = null; this.h.onCancel?.(); }
+  onCancel() { this.drag = null; this.cut = null; this.h.onCancel?.(); }
+}
+
+function cross(ax, ay, bx, by) { return ax * by - ay * bx; }
+/** Proper intersection of segments p1p2 and p3p4. */
+function segmentsCross(p1, p2, p3, p4) {
+  const d1x = p2.x - p1.x, d1y = p2.y - p1.y, d2x = p4.x - p3.x, d2y = p4.y - p3.y;
+  const den = cross(d1x, d1y, d2x, d2y);
+  if (Math.abs(den) < 1e-9) return false;
+  const t = cross(p3.x - p1.x, p3.y - p1.y, d2x, d2y) / den;
+  const u = cross(p3.x - p1.x, p3.y - p1.y, d1x, d1y) / den;
+  return t >= 0 && t <= 1 && u >= 0 && u <= 1;
+}
+/** Distance from point p to segment ab. */
+function segDist(p, a, b) {
+  const dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy || 1;
+  let t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / l2; t = Math.max(0, Math.min(1, t));
+  return Math.hypot(p.x - (a.x + dx * t), p.y - (a.y + dy * t));
 }

@@ -202,3 +202,40 @@ Changes:
   than production + gradual training + arrivals**.
 - Results: `npm test` 189/189 · `npm run e2e` 48/48 · no stalemates in any
   of 320 bot battles (20 levels × 8 seeds × 2 upgrade tiers).
+
+## 2026-11-30 — v3: continuous links, bastions, beginner-friendly campaign
+
+Plan: `docs/UPDATE_v3_PLAN.md`.
+
+- **Links replace % deployment.** `createLink / breakLink / breakLinkBetween /
+  linksFrom / linkSegment / linkRate` in `engine.js`. Continuous links use
+  `remaining = Infinity`; finite orders remain internally (AI pickup runs, tests).
+  The halfway route rule is unchanged. Max 3 links per tower. A link ends only
+  when cut or when its source is captured (tanker links end once the tanker is yours).
+- **Capacity 100** for every normal tower (bastion 60). Overflow rule: a soldier
+  arriving at a full friendly tower is absorbed (`overflow` event, "FULL"); the
+  link stays. Reinforcement training and capture leftovers also respect the cap.
+- **Tracks** (`renderer.drawLinkTracks`): sender-coloured road, moving chevrons;
+  opposing links draw to the midpoint with a meeting marker.
+- **Swipe-to-cut** (`input.js`): a drag that starts off your towers/tankers is a
+  cut gesture; exact segment intersection (+10 px tolerance) against your own
+  visible tracks; slash trail; never selects towers.
+- **Upgrades:** Troop Strength = +10 % attack and +10 % soldier HP per level.
+- **Bastions:** new tower type; no production; cannot send; shoots the nearest
+  enemy soldier in range 175 every 1.0 s for 5 damage (scaled by level); neutral
+  ones shoot everyone; unmanned (0 troops) owned bastions stop firing. Sprite
+  with live-aiming cannon, firing ring, tracers.
+- **AI rewritten for links:** opens/closes links; keeps a home garrison; measures
+  its inflow rate vs the target's production and combines up to 5 towers;
+  margin capped so full towers stay attackable; presses when dominant; avoids
+  bastion fire zones; mans its bastions.
+- **Bugs found while balancing and fixed:** AI treated its own link as "already
+  taking" the target (stalemates); off-by-one on towers at exactly 0 defenders
+  (L2 stalemate); single-stream attacks into fast-producing towers (L5 stalemate);
+  oversized margins vs full towers; links draining AI towers to zero.
+- **Campaign:** L1–10 eased (gentler rivals, `PLAYER_EDGE` starting bonus, L5 rival
+  starts with one tower), bastions from L6 (neutral) / L8 (enemy) / L10; bastions in
+  most of L11–20. Still 20 levels; TurboCard on L20.
+- **Results:** `npm test` 228/228 (includes a beginner benchmark: the weak "easy"
+  bot wins ≥ 80 % of L1–10 without upgrades) · `npm run e2e` 56/56 with real-touch
+  link + swipe-cut · v3 screenshots, 0 runtime errors.

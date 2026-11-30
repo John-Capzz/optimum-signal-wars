@@ -28,7 +28,7 @@ section('production & cap');
   step(g, 5);
   ok(Math.abs(g.towers[0].troops - 12.5) < 0.2, `outpost slowly produces 0.5/s (got ${g.towers[0].troops.toFixed(2)})`);
   step(g, 60);
-  ok(g.towers[0].troops <= g.capOf(g.towers[0]) + 1e-6, 'production stops at cap');
+  ok(g.towers[0].troops <= g.capOf(g.towers[0]) + 1e-6 && g.capOf(g.towers[0]) === 100, 'production stops at the 100 capacity');
 }
 
 section('deployment: ROUTE RULE — next soldier leaves only when the previous one is past halfway');
@@ -358,6 +358,195 @@ section('AI behaviour (multi-team, same rules)');
   ok(counts.aiTankOrders > 0, `AI drives tankers (${counts.aiTankOrders} orders)`);
   ok(counts.aiTankCaps > 0, `AI captures neutral tankers (${counts.aiTankCaps})`);
   ok(counts.aiReinforceOrShield > 0, `AI uses shield / reinforcement abilities (${counts.aiReinforceOrShield})`);
+}
+
+section('v3 continuous links');
+{
+  const g = new Game({ level: mini([{ x: 0.5, y: 0.85, o: 'P', n: 20 }, { x: 0.5, y: 0.15, o: 'N', n: 99 }, { x: 0.1, y: 0.05, o: 'E1', n: 5 }]) });
+  ok(g.createLink(1, 0, 1) && g.activeLinks.length === 1, 'linking a tower creates one continuous link');
+  ok(g.createLink(1, 0, 1) && g.activeLinks.length === 1, 'linking the same route again does not duplicate it');
+  step(g, 60);
+  const sent = g.stats.sent;
+  ok(sent >= 14 && g.activeLinks.length === 1, `soldiers kept flowing for a minute without new orders (${sent} sent), link still active`);
+  // halfway rule still holds on a link
+  let viol = 0, last = null;
+  const seen = new Set(g.soldiers.map((s) => s.id));
+  for (let i = 0; i < 60 * 30; i++) {
+    g.update(1 / 60);
+    for (const s of g.soldiers) if (!seen.has(s.id)) { seen.add(s.id); if (last && last.alive && g.routeProgress(last) < 0.5) viol++; last = s; }
+  }
+  ok(viol === 0, 'a link still releases one soldier at a time (next leaves after the previous is past halfway)');
+  const prodSent = g.stats.sent;
+  ok(prodSent > sent, `the link keeps draining production as the tower refills (${sent} → ${prodSent})`);
+  const linkId = g.activeLinks[0].id;
+  const onRoad = g.soldiers.length;
+  ok(g.breakLink(1, linkId) && g.activeLinks.length === 0, 'breaking the link removes it');
+  const sentAtBreak = g.stats.sent;
+  step(g, 1 / 30);
+  ok(g.soldiers.length >= onRoad - 1, 'soldiers already on the road keep going after the cut');
+  step(g, 20);
+  ok(g.stats.sent === sentAtBreak, 'no soldier is dispatched after the link is broken');
+}
+{
+  const g = new Game({ level: mini([{ x: 0.5, y: 0.85, o: 'P', n: 30 }, { x: 0.2, y: 0.3, o: 'N', n: 99 }, { x: 0.8, y: 0.3, o: 'N', n: 99 }, { x: 0.5, y: 0.1, o: 'N', n: 99 }, { x: 0.5, y: 0.5, o: 'N', n: 99 }, { x: 0.05, y: 0.05, o: 'E1', n: 5 }]) });
+  ok(g.createLink(1, 0, 1) && g.createLink(1, 0, 2) && g.createLink(1, 0, 3), 'one tower can run three links');
+  ok(!g.createLink(1, 0, 4) && g.activeLinks.length === 3, 'a fourth link from the same tower is refused');
+  ok(!g.createLink(2, 0, 1), 'you cannot link from a tower you do not own');
+}
+{
+  // several towers reinforce one: capacity 100, link survives a full target, no duplicates
+  const g = new Game({ level: mini([
+    { x: 0.2, y: 0.8, o: 'P', n: 100 }, { x: 0.8, y: 0.8, o: 'P', n: 100 }, { x: 0.5, y: 0.55, o: 'P', n: 90 }, { x: 0.5, y: 0.05, o: 'E1', n: 5 }]) });
+  g.prodOf = (t) => (t.id === 3 ? 0 : 0.5);
+  g.createLink(1, 0, 2); g.createLink(1, 1, 2);
+  let overflow = 0, maxTroops = 0;
+  const ids = new Set(); let dup = false;
+  for (let i = 0; i < 30 * 120; i++) {
+    g.update(1 / 30);
+    maxTroops = Math.max(maxTroops, g.towers[2].troops);
+    for (const s of g.soldiers) { if (ids.has('a' + s.id) && !s.alive) dup = true; }
+    for (const e of g.events) if (e.type === 'overflow') overflow++;
+    g.events.length = 0;
+  }
+  ok(maxTroops <= 100 + 1e-9, `a reinforced tower never stores more than 100 (max ${maxTroops.toFixed(2)})`);
+  ok(overflow > 0, `soldiers arriving at a full tower are absorbed (${overflow} overflow events)`);
+  ok(g.activeLinks.length === 2, 'both links stay active even though the target is full');
+  const total = g.towers.reduce((a, t) => a + (t.owner === 1 ? t.troops : 0), 0) + g.soldiers.length;
+  ok(total <= 290 + 0.5 * 2 * 120 + 1 && !dup, 'overflow creates no hidden or duplicate soldiers');
+  ok(g.towers[0].troops >= 0 && g.towers[1].troops >= 0, 'source counts never go negative');
+}
+{
+  // opposing links: each team owns half the road, colours meet mid-way, soldiers clash there
+  const g = new Game({ level: mini([{ x: 0.5, y: 0.9, o: 'P', n: 60 }, { x: 0.5, y: 0.1, o: 'E1', n: 60 }]), seed: 5 });
+  g.prodOf = () => 0;
+  g.createLink(1, 0, 1);
+  const solo = g.linkSegment(g.activeLinks[0]);
+  ok(!solo.opposed && Math.abs(solo.by - solo.ty) < 1, 'a single link draws the whole route');
+  g.createLink(2, 1, 0);
+  const a = g.linkSegment(g.activeLinks[0]), b = g.linkSegment(g.activeLinks[1]);
+  const midY = (g.towers[0].y + g.towers[1].y) / 2;
+  ok(a.opposed && b.opposed && Math.abs(a.by - midY) < g.towers[0].radius && Math.abs(b.by - midY) < g.towers[0].radius, 'opposing links each draw to the midpoint of the shared road');
+  let deaths = []; step(g, 60, [], (ev) => ev.forEach((e) => e.type === 'death' && deaths.push(e.y / g.height)));
+  const middle = deaths.filter((y) => y > 0.25 && y < 0.75).length;
+  ok(deaths.length > 5 && middle / deaths.length > 0.6, `the two flows fight in the middle of the road (${middle}/${deaths.length})`);
+}
+{
+  // source captured → its links end
+  const g = new Game({ level: mini([{ x: 0.5, y: 0.85, o: 'P', n: 20 }, { x: 0.5, y: 0.15, o: 'N', n: 99 }, { x: 0.1, y: 0.05, o: 'E1', n: 5 }]) });
+  g.createLink(1, 0, 1);
+  g.towers[0].owner = 2;
+  step(g, 0.2);
+  ok(g.activeLinks.filter((d) => d.owner === 1).length === 0, 'a link ends when its source tower is captured');
+}
+
+section('v3 soldier upgrades break through');
+{
+  let upWins = 0, upSurvivorsReach = 0;
+  for (let seed = 1; seed <= 12; seed++) {
+    const g = new Game({ level: mini([{ x: 0.5, y: 0.9, o: 'P', n: 30 }, { x: 0.5, y: 0.1, o: 'E1', n: 30 }]), seed, owners: { 1: { mods: modsFromUpgrades({ strength: 3 }) } } });
+    g.prodOf = () => 0;
+    g.sendCount(1, 0, 1, 20); g.sendCount(2, 1, 0, 20);
+    let reached = 0;
+    step(g, 150, [], (ev) => { reached += ev.filter((e) => e.type === 'hit' && e.owner === 1 && e.tower === 1).length; });
+    if (g.strengthOf(1) > g.strengthOf(2)) upWins++;
+    if (reached > 0) upSurvivorsReach++;
+  }
+  ok(upWins >= 10, `Troop Strength 3 wins equal-sized clashes clearly (${upWins}/12)`);
+  ok(upSurvivorsReach >= 10, `upgraded survivors push through and hit the enemy tower (${upSurvivorsReach}/12)`);
+  const g = new Game({ level: mini([{ x: 0.5, y: 0.9, o: 'P', n: 10 }, { x: 0.5, y: 0.1, o: 'E1', n: 40 }]), seed: 3, owners: { 1: { mods: modsFromUpgrades({ strength: 5 }) } } });
+  g.prodOf = () => 0;
+  g.sendCount(1, 0, 1, 10); g.sendCount(2, 1, 0, 40);
+  step(g, 200);
+  ok(g.strengthOf(2) > g.strengthOf(1), 'but a much larger army still beats maxed-out soldiers (not invincible)');
+  ok(modsFromUpgrades({ strength: 2 }).soldierHp === 1.2, 'Troop Strength raises soldier health too');
+}
+
+section('v3 bastions (defensive towers)');
+{
+  const lvl = mini([{ x: 0.5, y: 0.85, o: 'P', n: 40 }, { x: 0.5, y: 0.55, o: 'P', n: 10, t: 'bastion' }, { x: 0.5, y: 0.1, o: 'E1', n: 30 }, { x: 0.15, y: 0.3, o: 'N', n: 5 }]);
+  const g = new Game({ level: lvl, seed: 2 });
+  ok(!g.createLink(1, 1, 2) && g.sendCount(1, 1, 2, 5) === 0, 'soldiers cannot be sent out of a bastion');
+  ok(g.prodOf(g.towers[1]) === 0, 'a bastion produces no soldiers');
+  ok(g.createLink(1, 0, 1), 'a normal tower can link INTO a bastion to reinforce it');
+  g.prodOf = (t) => (t.type === 'bastion' ? 0 : 0);
+  step(g, 15);
+  ok(g.towers[1].troops > 10, `the bastion's garrison grows from arriving soldiers (${g.towers[1].troops.toFixed(0)})`);
+  // enemy stream passing within range gets shot
+  g.breakLink(1, g.activeLinks[0].id);
+  const shots = [], deaths = [];
+  g.sendCount(2, 2, 0, 15);
+  step(g, 40, [], (ev) => ev.forEach((e) => { if (e.type === 'tower_shot') shots.push(e); if (e.type === 'death') deaths.push(e); }));
+  ok(shots.length > 3 && shots.every((e) => e.tower === 1), `the bastion fires at enemies in range (${shots.length} shots)`);
+  ok(deaths.some((e) => e.owner === 2), 'its shots apply real damage and kill enemy soldiers');
+  const gaps = shots.slice(1).map((e, i) => 0); void gaps;
+  const g2 = new Game({ level: mini([{ x: 0.5, y: 0.85, o: 'P', n: 40 }, { x: 0.5, y: 0.5, o: 'N', n: 6, t: 'bastion' }, { x: 0.5, y: 0.15, o: 'E1', n: 40 }]), seed: 4 });
+  g2.prodOf = () => 0;
+  const hitOwners = new Set(); let fired = 0;
+  g2.sendCount(1, 0, 2, 6); g2.sendCount(2, 2, 0, 6); // both routes pass the neutral bastion
+  step(g2, 25, [], (ev) => ev.forEach((e) => { if (e.type === 'tower_shot') fired++; if (e.type === 'death') hitOwners.add(e.owner); }));
+  ok(fired > 0 && hitOwners.has(1) && hitOwners.has(2), 'a neutral grey bastion shoots soldiers of every team');
+  // capture it, then it only shoots enemies
+  const g3 = new Game({ level: mini([{ x: 0.5, y: 0.8, o: 'P', n: 60 }, { x: 0.5, y: 0.6, o: 'N', n: 4, t: 'bastion' }, { x: 0.5, y: 0.1, o: 'E1', n: 40 }]), seed: 6 });
+  g3.prodOf = () => 0;
+  g3.createLink(1, 0, 1);
+  step(g3, 30);
+  ok(g3.towers[1].owner === 1, 'the player captures the neutral bastion by sending soldiers into it');
+  g3.breakLink(1, g3.activeLinks.find((d) => d.owner === 1).id);
+  let friendly = 0, enemyShot = 0;
+  g3.sendCount(1, 0, 2, 8); g3.sendCount(2, 2, 0, 8);
+  step(g3, 30, [], (ev) => ev.forEach((e) => {
+    if (e.type === 'tower_shot' && e.tower === 1) {
+      if (e.victim === 1) friendly++;
+      if (e.victim === 2) enemyShot++;
+    }
+  }));
+  ok(friendly === 0 && enemyShot > 0, `a captured bastion fires only at enemies (${enemyShot} enemy shots, ${friendly} friendly)`);
+  ok(g3.capOf(g3.towers[1]) === 60 && g3.capOf(g3.towers[0]) === 100, 'bastions hold 60, normal towers 100');
+}
+{
+  // AI uses bastions
+  const lvl = LEVELS.find((l) => l.id === 15);
+  let aiBastionCaps = 0, aiReinforceBastion = 0;
+  for (let seed = 1; seed <= 3; seed++) {
+    const owners = { 1: { shields: 0 } };
+    lvl.enemies.forEach((e, i) => (owners[i + 2] = { shields: e.shields }));
+    const g = new Game({ level: lvl, owners, seed });
+    const r = rng(seed + 50);
+    const ais = lvl.enemies.map((e, i) => new AIController(g, i + 2, e.ai, r));
+    for (let i = 0; i < 20 * 200 && !g.over; i++) {
+      ais.forEach((a) => a.update(1 / 20)); g.update(1 / 20);
+      for (const e of g.events) {
+        if (e.type === 'capture' && e.to > 1 && g.towers[e.tower].type === 'bastion') aiBastionCaps++;
+        if (e.type === 'link' && e.owner > 1 && g.towers[e.to]?.type === 'bastion' && g.towers[e.to].owner === e.owner) aiReinforceBastion++;
+      }
+      g.events.length = 0;
+    }
+  }
+  ok(aiBastionCaps > 0, `AI teams capture bastions (${aiBastionCaps})`);
+  ok(aiReinforceBastion > 0, `AI teams link into their own bastions to reinforce them (${aiReinforceBastion})`);
+  ok(LEVELS.slice(0, 5).every((l) => !l.towers.some((t) => t.t === 'bastion')) && LEVELS[5].towers.some((t) => t.t === 'bastion'), 'bastions are introduced at level 6, none earlier');
+}
+
+section('v3 beginner-friendly levels 1–10 ("easy" bot as a beginner, no upgrades)');
+{
+  let wins = 0, games = 0, stalls = 0;
+  const per = [];
+  for (const level of LEVELS.slice(0, 10)) {
+    let w = 0;
+    for (let seed = 1; seed <= 4; seed++) {
+      const r = rng(seed * 131 + level.id);
+      const owners = { 1: { shields: level.player.shields, reinforces: level.player.reinforces || 0 } };
+      level.enemies.forEach((e, i) => (owners[i + 2] = { shields: e.shields || 0, reinforces: e.reinforces || 0 }));
+      const g = new Game({ level, owners, seed: seed * 17 + level.id, landscape: seed % 2 === 0 });
+      const ais = [new AIController(g, 1, 'easy', r)];
+      level.enemies.forEach((e, i) => ais.push(new AIController(g, i + 2, e.ai, r)));
+      while (!g.over && g.time < 900) { ais.forEach((a) => a.update(1 / 20)); g.update(1 / 20); g.events.length = 0; }
+      games++; if (g.result === 'win') { wins++; w++; } if (!g.over) stalls++;
+    }
+    per.push(`L${level.id}:${w}/4`);
+  }
+  ok(wins / games >= 0.8, `a weak "beginner" bot wins at least 80% of levels 1–10 without upgrades (${wins}/${games}: ${per.join(' ')})`);
+  ok(stalls <= 1, `beginner games resolve (stalemates: ${stalls}/${games})`);
 }
 
 section('campaign: exactly 20 levels, progression and Challenge Mode');

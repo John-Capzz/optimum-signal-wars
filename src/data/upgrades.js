@@ -6,8 +6,8 @@ export const MAX_UPGRADE = UPGRADE_COSTS.length;
 export const UPGRADES = [
   {
     id: 'strength', name: 'Troop Strength', icon: 'sword',
-    desc: 'Your soldiers hit harder when attacking towers and in field clashes.',
-    perLevel: '+5% attack power', fmt: (l) => `+${l * 5}% attack`,
+    desc: 'Tougher, harder-hitting soldiers: win field battles against weaker armies and push on.',
+    perLevel: '+10% attack & +10% health', fmt: (l) => `+${l * 10}% atk & HP`,
   },
   {
     id: 'speed', name: 'Troop Speed', icon: 'boot',
@@ -64,7 +64,8 @@ export function upgradeCost(level) {
 export function modsFromUpgrades(u = {}) {
   const g = (k) => u[k] || 0;
   return {
-    attack: 1 + 0.05 * g('strength'),
+    attack: 1 + 0.1 * g('strength'),
+    soldierHp: 1 + 0.1 * g('strength'),
     speed: 1 + 0.06 * g('speed'),
     production: 1 + 0.06 * g('production'),
     startBonus: 3 * g('army'),
